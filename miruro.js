@@ -1,0 +1,885 @@
+// Miruro Remote 0.1.6 • Unofficial, client-side controls. No network or account API.
+(() => {
+  'use strict';
+  const hosts = ['www.miruro.cx','miruro.cx'];
+  const menuEvent='miruro-remote-open-menu';
+  const backKey=e=>['Esc','Escape','GoBack','BrowserBack','Back'].includes(e.key)||e.keyCode===27||e.keyCode===10009;
+  // The player can respond only to the two Miruro origins, in a direct child frame.
+  const strm='https://strm.cx', channel='miruro-remote-014';
+  const parents=hosts.map(h=>'https://'+h);
+  const playerKeys={Enter:'toggle',' ':'toggle',ArrowLeft:'back10',ArrowRight:'next10',ArrowUp:'time',ArrowDown:'leave',
+    MediaPlayPause:'toggle',MediaPlay:'play',MediaPause:'pause',MediaStop:'stop',MediaFastForward:'next10',MediaRewind:'back10'};
+  const tvKeys={13:'toggle',32:'toggle',37:'back10',38:'time',39:'next10',40:'leave',415:'play',19:'pause',10252:'toggle',413:'stop',417:'next10',412:'back10'};
+  if(location.origin===strm){
+    if(window===top||parent!==top||window.__mrStrm014)return;
+    window.__mrStrm014=true;
+    let peer='',expanded=false;
+    const send=(type,extra={})=>{if(peer)parent.postMessage({channel,type,...extra},peer)};
+    function media(){
+      let pick=null,score=-1;
+      function inspect(scope,depth){
+        if(depth>6)return;
+        for(const v of scope.querySelectorAll('video')){
+          const r=v.getBoundingClientRect();
+          const n=(v.paused?0:1e9)+(v.readyState?1e7:0)+r.width*r.height;
+          if(n>score){score=n;pick=v}
+        }
+        if(!pick)for(const el of scope.querySelectorAll('*'))if(el.shadowRoot)inspect(el.shadowRoot,depth+1);
+      }
+      inspect(document,0);
+      return pick;
+    }
+    function report(action='poll',result=''){
+      const v=media();
+      send('state',{action,result,video:!!v,paused:v?.paused!==false,
+        position:Math.floor(v?.currentTime||0),width:v?.videoWidth||0,height:v?.videoHeight||0,
+        seekable:!!v?.seekable?.length,error:v?.error?.code||0});
+    }
+    async function control(action){
+      const v=media();
+      if(!v){report(action,'missing');return}
+      try{
+        if(action==='pause'||action==='stop'||(action==='toggle'&&!v.paused))v.pause();
+        else if(action==='play'||action==='toggle')await v.play();
+        else if(action==='next10'||action==='back10'){
+          const ranges=v.seekable;
+          if(!ranges.length)return report(action,'noseek');
+          const t=v.currentTime;
+          let i=ranges.length-1;
+          while(i>0&&ranges.start(i)>t)i--;
+          v.currentTime=Math.min(ranges.end(i),Math.max(ranges.start(i),t+(action==='next10'?10:-10)));
+        }
+        report(action);
+      }catch{report(action,'blocked')}
+    }
+    window.addEventListener('message',e=>{
+      if(e.source!==parent||!parents.includes(e.origin)||e.data?.channel!==channel)return;
+      const m=e.data;
+      if(m.type==='poll'){
+        peer=e.origin;expanded=m.expanded===true;report();return;
+      }
+      if(peer!==e.origin||m.type!=='command'||!expanded)return;
+      if(['play','pause','stop','next10','back10','toggle','time'].includes(m.action))control(m.action);
+    });
+    function handle(e){
+      if(!peer||e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;
+      const action=backKey(e)?'menu':tvKeys[e.keyCode]||playerKeys[e.key];
+      if(!action||(!expanded&&action!=='menu'))return;
+      if(action!=='menu'&&e.target?.closest?.('input,textarea,[contenteditable=true]'))return;
+      if(action!=='menu'&&action!=='leave'&&!media())return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(e.type!=='keydown'||(e.repeat&&!['next10','back10'].includes(action)))return;
+      if(action==='menu'||action==='leave')send(action);
+      else control(action);
+    }
+    window.addEventListener('keydown',handle,true);
+    window.addEventListener('keyup',handle,true);
+    for(const origin of parents)parent.postMessage({channel,type:'ready'},origin);
+    return;
+  }
+  if (location.protocol !== 'https:' || !hosts.includes(location.hostname) || window.__mrRemote01) return;
+  window.__mrRemote01 = true;
+  if(window!==top){
+    // Relay only the Back key from a direct Miruro player frame.
+    if(parent===top) window.addEventListener('keydown',e=>{
+      if(!backKey(e)||e.repeat||e.isComposing||e.altKey||e.ctrlKey||e.metaKey)return;
+      for(const name of hosts) parent.postMessage(menuEvent,'https://'+name);
+    },true);
+    return;
+  }
+  // Reserve the listener before the website registers its own player shortcuts.
+  let onKey=null, showRemote=null, pending=false;
+  const requestMenu=()=>{if(showRemote)showRemote();else pending=true};
+  window.addEventListener('keydown',e=>{
+    if(onKey)onKey(e);
+    else if(backKey(e)&&!e.repeat)pending=true;
+  },true);
+  window.addEventListener(menuEvent,requestMenu,true);
+  window.addEventListener('message',e=>{
+    if(e.data===menuEvent && hosts.some(name=>e.origin==='https://'+name) &&
+        document.activeElement?.tagName==='IFRAME' && document.activeElement.contentWindow===e.source) requestMenu();
+  });
+  const local = raw => {
+    try {
+      const u = new URL(raw,location.href);
+      return hosts.includes(u.hostname) && u.protocol === 'https:' && !u.port && !u.username && !u.password ? u : null;
+    } catch {return null}
+  };
+  let blocked = 0, enabled = true;
+  let original = window.open;
+  const guard = function(...args) {
+    if (!enabled) return original.apply(this,args);
+    blocked++;
+    return null;
+  };
+  function guardClick(e) {
+    if (!enabled) return;
+    const a = e.composedPath().find(n => n.tagName === 'A' && n.hasAttribute('href'));
+    if (!a) return;
+    const url = local(a.href);
+    if (!url || a.hasAttribute('download')) {
+      e.preventDefault(); e.stopImmediatePropagation(); blocked++; return;
+    }
+    if (a.target && a.target !== '_self') a.target = '_self';
+  }
+  function start(){
+    if (!document.body || /^(just a moment|attention required|checking your browser|verify you are human|security verification)/i.test(document.title) ||
+        document.querySelector('#challenge-running,#challenge-form,#cf-error-details')) return;
+    original=window.open;window.open = guard;
+    window.addEventListener('click', guardClick, true);
+    const host = document.createElement('div');
+    host.id = 'mr-remote';
+    host.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important';
+    document.documentElement.append(host);
+    const root = host.attachShadow({mode:'open'});
+    root.innerHTML = `<style>
+      *{box-sizing:border-box} [hidden]{display:none!important}
+      :host{color-scheme:dark}
+      section{font:500 1.45vw/1.4 system-ui,sans-serif;letter-spacing:normal;color:#f6f9ff;text-align:left;direction:ltr}
+      #ring{position:fixed;outline:.27vw solid #65f6ce;outline-offset:.19vw;border-radius:.55vw;box-shadow:0 0 0 .57vw #091920dc;pointer-events:none}
+      #dim.pick{background:transparent}
+      #dim.pick aside{left:auto;right:1vw;top:3vh;max-height:93vh;width:29vw;padding:1.25vw}
+      #dim.pick header{font-size:1.65vw}
+      #dim.pick button{font-size:1.17vw}
+      #dim.pick footer{overflow-wrap:anywhere}
+      #ring{box-shadow:0 0 0 .55vw #061124,0 0 0 200vw #050c1999}
+      #ring:not(.preview){box-shadow:0 0 0 .55vw #091920dc}
+      button:focus{outline:none}
+      #note{position:fixed;bottom:5vh;left:50%;transform:translateX(-50%);width:max-content;max-width:85vw;background:#101820f5;border:1px solid #ffffff40;padding:.75vw 1.55vw;border-radius:1vw;box-shadow:0 1vw 4vw #0006}
+      #open.frame{top:1.8vh;bottom:auto;right:1vw;opacity:.06;transition:opacity .15s}
+      #open.frame:hover,#open.frame:focus{opacity:1}
+      #dim{position:fixed;inset:0;background:linear-gradient(90deg,#030812e8, #04070d91 60%, #0005);pointer-events:auto}
+      aside{display:flex;flex-direction:column;position:absolute;left:4vw;top:5vh;width:36vw;max-height:90vh;padding:2vw;background:#101622;border:1px solid #ffffff21;border-radius:1.6vw;box-shadow:0 1.6vw 6vw #0007}
+      header{font-weight:750;font-size:2.15vw;letter-spacing:-.07vw;margin-bottom:.25vw}
+      header span{color:#72f2cd} #sub,footer{font-size:1.16vw;color:#afbdd0}
+      #items{overflow:auto;margin:1.35vw 0;scrollbar-width:none} #items::-webkit-scrollbar{display:none}
+      button{border:0;color:inherit;font:inherit;text-align:left;background:transparent;padding:.58vw 1.1vw;border-radius:.7vw;display:block;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      button.on{color:#071916;background:#72f2cd;font-weight:700}
+      #open{position:fixed;right:1.3vw;bottom:2.5vh;width:auto;pointer-events:auto;cursor:pointer;font:600 15px system-ui;border:1px solid #72f2cd;background:#101622f5;color:#72f2cd;padding:10px 17px;border-radius:25px}
+      footer{white-space:pre-line;border-top:1px solid #ffffff20;padding-top:1vw}
+      </style><section>
+      <div id="ring" hidden></div><div id="dim" hidden><aside>
+      <header>Miruro <span>Remote</span></header><div id="sub"></div>
+      <div id="items"></div><footer></footer></aside></div><div id="note" hidden></div>
+      <button id="open" hidden>Remote menu</button></section>`;
+    const $ = q=>root.querySelector(q);
+    const dim=$('#dim'),ring=$('#ring'),note=$('#note'),items=$('#items');
+    let timer, target=null, activeVideo=null, menu=[], index=0, view='', lastURL=location.href, previousFocus=null;
+    const say = (text,ms=2500)=>{
+      note.textContent=text;note.hidden=false;clearTimeout(timer);timer=setTimeout(()=>note.hidden=true,ms);
+    };
+    const visible = el=>{
+      if (!el || !el.isConnected || !el.getClientRects().length) return false;
+      const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+      return r.width>4 && r.height>4 && s.visibility==='visible' && s.opacity!=='0' && !el.closest('[inert],[hidden],[aria-hidden=true]');
+    };
+    const list = selector=>Array.from(document.querySelectorAll(selector)).filter(visible);
+    const area = el=>{const r=el.getBoundingClientRect();return r.width*r.height};
+    // Read DOM media only where the browser already grants access. Other frames
+    // can be resized by the page, but their playback stays with their provider.
+    let activeBox=null, waitId=0;
+    // Only send transport commands to the specific strm.cx frame being displayed.
+    const connections=new WeakMap(), knownFrames=new WeakSet();
+    const isStrm=box=>{
+      if(!box?.isConnected||box.tagName!=='IFRAME'||box.ownerDocument!==document)return false;
+      try{return new URL(box.src).origin===strm}catch{return false}
+    };
+    // A frame in an open shadow tree is absent from document.querySelectorAll.
+    // Associate each WindowProxy with the exact element we contacted.
+    const byWindow=new WeakMap(), attempts=new WeakMap();
+    function ownsFocus(box){
+      let el=document.activeElement;
+      while(el?.shadowRoot?.activeElement)el=el.shadowRoot.activeElement;
+      return el===box;
+    }
+    function playerFrames(){
+      const frames=new Set();
+      const add=box=>{if(isStrm(box))frames.add(box)};
+      document.querySelectorAll('iframe').forEach(add);
+      document.querySelectorAll('strmcx-embed').forEach(el=>{
+        el.shadowRoot?.querySelectorAll('iframe').forEach(add);
+      });
+      if(!frames.size && location.pathname.startsWith('/watch/')){
+        for(const el of document.querySelectorAll('*')){
+          if(el!==host&&el.shadowRoot)el.shadowRoot.querySelectorAll('iframe').forEach(add);
+        }
+      }
+      return frames;
+    }
+    function resolveFrame(source,type){
+      const box=byWindow.get(source);
+      if(isStrm(box)&&box.contentWindow===source)return box;
+      if(type==='ready'){
+        for(const frame of playerFrames())if(frame.contentWindow===source)return frame;
+      }
+      return null;
+    }
+    function stateFor(box){
+      const c=connections.get(box);
+      return isStrm(box)&&c&&c.src===box.src&&Date.now()-c.at<5500?c:null;
+    }
+    function ping(box,expanded=activeBox===box){
+      if(!isStrm(box))return;
+      if(!knownFrames.has(box)){
+        knownFrames.add(box);
+        box.addEventListener('load',()=>{connections.delete(box);attempts.delete(box);ping(box)});
+      }
+      const peer=box.contentWindow;
+      if(!peer)return;
+      byWindow.set(peer,box);
+      if(!attempts.has(box))attempts.set(box,Date.now());
+      peer.postMessage({channel,type:'poll',expanded},strm);
+    }
+    function sendCommand(box,action){
+      if(!isStrm(box)||activeBox!==box||!enabled)return;
+      ping(box,true);
+      box.contentWindow?.postMessage({channel,type:'command',action},strm);
+    }
+    const timeText=n=>Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
+    function playbackState(box){
+      const c=stateFor(box);
+      if(!c){
+        const kind=box.getRootNode().host?'Component frame':'Page frame';
+        if(box.hasAttribute('sandbox')&&!box.sandbox.contains('allow-same-origin'))
+          return kind+' • Isolated by site. Use the player controls.';
+        if(!box.isConnected)return 'Player replaced • Looking for the new frame…';
+        if(Date.now()-(attempts.get(box)??Date.now())<3500)return kind+' • Connecting to strm.cx…';
+        if(accessStatus==='denied')return kind+' • Chrome did not confirm strm.cx access. Check extension site access and reload.';
+        return kind+' • No reply from strm.cx. '+(accessStatus==='allowed'?'Chrome lists access. A redirect or missing player script is possible.':'Player script or site access unconfirmed.')+' Try reloading the episode.';
+      }
+      if(!c.video)return 'strm.cx connected • No video found inside the frame yet.';
+      if(c.error)return 'strm.cx connected • Media error '+c.error;
+      return 'strm.cx connected • '+(c.paused?'Paused':'Playing')+' • '+timeText(c.position)+
+        (c.height?' • '+c.height+'p':'')+'\n'+(c.seekable?'10-second seeking available':'Seeking unavailable');
+    }
+    let diagnosticBox=null, accessStatus='unknown';
+    window.addEventListener('mr-access-status',e=>{
+      if(['allowed','denied'].includes(e.detail))accessStatus=e.detail;
+    });
+    window.addEventListener('message',e=>{
+      const m=e.data;
+      if(e.origin!==strm||m?.channel!==channel||!e.source)return;
+      const box=resolveFrame(e.source,m.type);
+      if(!box)return;
+      if(m.type==='ready'){ping(box);return}
+      if(m.type==='menu'&&(activeBox===box||ownsFocus(box))){requestMenu();return}
+      if(!enabled)return;
+      if(m.type==='leave'&&activeBox===box){leave();return}
+      if(m.type!=='state')return;
+      const previous=stateFor(box);
+      const num=n=>Number.isFinite(n)?Math.min(1e8,Math.max(0,Math.floor(n))):0;
+      const c={at:Date.now(),src:box.src,video:m.video===true,paused:m.paused===true,seekable:m.seekable===true,
+        position:num(m.position),height:num(m.height),error:num(m.error)};
+      connections.set(box,c);
+      if(view==='status'&&diagnosticBox===box)$('footer').textContent=playbackState(box);
+      if(activeBox!==box||view)return;
+      if(m.action==='poll'){
+        if(!previous?.video&&c.video)say('Connected   •   OK  Play / pause    ◀ ▶  10 seconds    Back  Menu',3200);
+        return;
+      }
+      if(m.action==='stop'){leave();return}
+      if(m.result==='noseek')return say('This player is not seekable yet.');
+      if(m.result==='blocked'||!c.video)return say('Click Play inside the episode, then try again.');
+      say((c.paused?'Paused':'Playing')+'   •   '+timeText(c.position)+(c.height?'   •   '+c.height+'p':''),1500);
+    });
+    function probeFrames(){for(const box of playerFrames())ping(box)}
+    probeFrames();
+    setInterval(()=>{
+      if(document.hidden)return;
+      if(activeBox&&isStrm(activeBox))ping(activeBox);
+      else if(view==='status'&&diagnosticBox){
+        if(!isStrm(diagnosticBox)){
+          const next=scan().candidate?.box;
+          if(isStrm(next))diagnosticBox=next;
+          else {$('footer').textContent='Player changed. Select Check again.';return}
+        }
+        ping(diagnosticBox);
+        $('footer').textContent=playbackState(diagnosticBox);
+      }
+      else if(location.pathname.startsWith('/watch/'))probeFrames();
+    },2000);
+    const playerSelector='.plyr,.jwplayer,.video-js,.artplayer-app,.vds-player,[data-media-player],.shaka-video-container';
+    // On the desktop watch layout the player sits left of the episode list.
+    // Test the displayed shape without opening private player internals.
+    function playerRegion(){
+      if(!location.pathname.startsWith('/watch/'))return null;
+      const boxes=new Set();
+      for(const x of [.35,.5])for(const y of [.3,.48,.65]){
+        for(const el of document.elementsFromPoint(innerWidth*x,innerHeight*y)){
+          if(el!==host && el!==document.documentElement && el!==document.body)boxes.add(el);
+        }
+      }
+      let best=null,score=-Infinity;
+      for(const el of boxes){
+        if(el.matches('aside,nav,header,footer,button,a,img,iframe,video,[role=dialog],[role=banner]') ||
+           el.closest('aside,nav,header,footer,[role=dialog]')||!visible(el))continue;
+        const rect=el.getBoundingClientRect(), ratio=rect.width/rect.height;
+        const mark=[el.id,el.className,el.getAttribute('data-testid')].join(' ');
+        if(/banner|advert|thumbnail|poster|captcha|popup|overlay/i.test(mark))continue;
+        const known=/plyr|player|video|aspect-video|media-container/i.test(mark)||el.hasAttribute('data-player');
+        if(rect.width<innerWidth*.44 || rect.width<300 || rect.height<165 ||
+           rect.top>innerHeight*.55 || rect.left>innerWidth*.3 || ratio<1.47 || ratio>2.1)continue;
+        if(!known && (rect.width>innerWidth*.97 || Math.abs(ratio-16/9)>.085))continue;
+        const value=(known?3:0)-Math.abs(ratio-16/9)*3+rect.width/innerWidth;
+        if(value>score){best=el;score=value}
+      }
+      return best;
+    }
+    function scan(){
+      const videos=[], frames=[], placeholders=[];
+      let count=0, roots=0;
+      const shown=el=>{
+        if(!el.isConnected || !el.getClientRects().length)return false;
+        const r=el.getBoundingClientRect(), s=el.ownerDocument.defaultView?.getComputedStyle(el);
+        return r.width>4 && r.height>4 && s && s.visibility!=='hidden' && s.display!=='none';
+      };
+      function inspect(scope,outer,depth){
+        if(depth>10 || ++roots>100)return;
+        for(const el of scope.querySelectorAll('*')){
+          if(el===host)continue;
+          if(el.shadowRoot)inspect(el.shadowRoot,outer,depth+1);
+          if(el.tagName==='VIDEO'){
+            count++;
+            if(!shown(el))continue;
+            const box=outer||el.closest(playerSelector)||el;
+            const live=(!el.paused&&!el.ended);
+            videos.push({v:el,box,where:outer?'Embedded video':scope.host?'Component video':'Page video',
+              rank:Math.min(area(el),area(box))*(live?3:el.readyState?1.5:1)});
+          } else if(el.tagName==='IFRAME' && shown(el)){
+            const r=el.getBoundingClientRect();
+            let doc=null;
+            try{doc=el.contentDocument}catch{}
+            const hints=[el.title,el.id,el.className,el.getAttribute('src')?.split('?')[0],el.getAttribute('aria-label')].join(' ');
+            const named=/player|[\W_]embed|video|stream/i.test(hints) || !!el.closest('[data-player],.player,#player,[class*="video-player"]');
+            const ad=/captcha|challenges\.cloudflare|doubleclick|googlesyndication|adserver|advertis|adframe|ad-slot|google_ads|turnstile|disqus|recaptcha/i.test(hints);
+            const wide=r.width>=Math.min(innerWidth*.48,480)&&r.height>=180&&r.width/r.height>=1.2&&r.width/r.height<=2.65;
+            const likely=!ad && ((named && r.width>=250 && r.height>=135) || (wide&&r.width>320&&location.pathname.startsWith('/watch/')));
+            frames.push({el,box:outer||el,likely,doc:!!doc,rank:area(el)*(named?2:1)});
+            if(doc&&!ad)inspect(doc,outer||el,depth+1);
+          } else if(!outer && el.matches('button,[role="button"]') &&
+              /^(play|play video|watch now|start watching|start episode|play episode( [0-9]+)?)$/i.test((el.getAttribute('aria-label')||el.title||el.textContent||'').trim()) && visible(el)){
+            placeholders.push(el);
+          }
+        }
+      }
+      inspect(document,null,0);
+      // A viewport-sized utility frame can be much larger than the episode.
+      // Compare displayed rectangles with the actual widescreen watch panel.
+      const region=playerRegion();
+      const rect=region?.getBoundingClientRect();
+      const options=[];
+      for(const f of frames){
+        if(!f.likely||options.some(o=>o.box===f.box))continue;
+        const r=f.box.getBoundingClientRect();
+        const style=getComputedStyle(f.box);
+        if(Number(style.opacity)<.1||r.right<=0||r.bottom<=0||r.left>=innerWidth||r.top>=innerHeight)continue;
+        let a=f.box,hidden=false;
+        for(;a&&a!==document.body;a=a.parentElement){
+          if(a.hidden || Number(getComputedStyle(a).opacity)<.1){hidden=true;break}
+        }
+        if(hidden)continue;
+        const overlap=rect?Math.max(0,Math.min(r.right,rect.right)-Math.max(r.left,rect.left))*
+          Math.max(0,Math.min(r.bottom,rect.bottom)-Math.max(r.top,rect.top)):0;
+        const match=rect?overlap/(r.width*r.height+rect.width*rect.height-overlap):0;
+        const wide=Math.max(0,1-Math.abs(r.width/r.height-16/9)*2.8);
+        const coversWindow=r.width>=innerWidth*.965 && r.height>=innerHeight*.965;
+        const likelyWidth=Math.min(r.width/innerWidth,1);
+        f.score=(stateFor(f.box)?.video?15:isStrm(f.box)?2:0)+match*9+wide*4+likelyWidth+(style.pointerEvents==='none'?-3:0)+(coversWindow&&!wide?-4:0)
+          +(f.box.hasAttribute('allowfullscreen')||f.box.allow?.includes('fullscreen')?1:0);
+        f.match=match;
+        options.push(f);
+      }
+      options.sort((a,b)=>b.score-a.score);
+      const frame=options[0];
+      const chosen=videos.sort((a,b)=>b.rank-a.rank)[0];
+      const best=frame && chosen && frame.box!==chosen.box && chosen.v.paused &&
+        area(chosen.box)*4<area(frame.box) ? null : chosen;
+      if(region && !options.some(o=>o.box===region)){
+        const panelOption={box:region,region:true};
+        if(!frame||(frame.match<.68&&!stateFor(frame.box)?.video))options.unshift(panelOption);
+        else options.push(panelOption);
+      }
+      const candidate=options[0]?.region?null:options[0];
+      return {best,candidate,region,count,frames,options,play:placeholders[0]};
+    }
+    const video=()=>scan().best?.v;
+    const edit = el=>el && (el.matches('input:not([type=button]):not([type=checkbox]):not([type=range]),textarea')||el.isContentEditable);
+    const controls = ()=>list('a[href],button,input,textarea,select,summary,[role=button],[role=tab],[role=option],[role=link],[role=switch],[tabindex],video,[onclick],[data-episode],.cursor-pointer').filter(el=>
+      !el.disabled && el.getAttribute('aria-disabled')!=='true' && (!el.matches('a[href]') || local(el.href)) && !el.closest('a[href] a[href]') &&
+      (el.matches('a,button,input,textarea,video,select,summary') || !el.closest('a,button')) && area(el)<innerWidth*innerHeight*1.2);
+    function draw(){
+      if(view==="picker")return preview();
+      if (!dim.hidden || activeBox || !visible(target)) {ring.hidden=true;return}
+      const r=target.getBoundingClientRect();
+      Object.assign(ring.style,{top:r.top+'px',left:r.left+'px',width:r.width+'px',height:r.height+'px'});
+      ring.hidden=false;
+    }
+    function point(el){
+      target=el;
+      if (el) {
+        if (!edit(el) && el.focus) el.focus({preventScroll:true});
+        el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+        const r=el.getBoundingClientRect();
+        if(r.top<10 || r.bottom>innerHeight-10) el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+      }
+      draw();
+    }
+    window.addEventListener('scroll',draw,true); window.addEventListener('resize',draw);
+    function move(dx,dy){
+      const all=controls();
+      if (!visible(target)) {
+        const first=all.find(e=>{const r=e.getBoundingClientRect();return r.top>=0 && r.top<innerHeight && r.left>=0 && r.left<innerWidth});
+        if (first || all.length) point(first||all[0]); else if(dy) scrollBy(0,dy*innerHeight*.6);
+        return;
+      }
+      const a=target.getBoundingClientRect();
+      let best=null, score=Infinity;
+      for(const el of all){
+        if (el===target) continue;
+        const b=el.getBoundingClientRect();
+        const x=(b.left+b.right-a.left-a.right)/2,y=(b.top+b.bottom-a.top-a.bottom)/2;
+        const forward=x*dx+y*dy, lateral=Math.abs(dx?y:x);
+        if(forward<4) continue;
+        const gap=Math.max(0,dx?Math.max(b.top-a.bottom,a.top-b.bottom):Math.max(b.left-a.right,a.left-b.right));
+        const rank=forward+lateral*.65+gap*3;
+        if(rank<score){best=el;score=rank}
+      }
+      if(best) point(best);
+      else if(dy){scrollBy(0,dy*innerHeight*.65);point(null)}
+    }
+    function activate(el){
+      if(!visible(el))return openMenu();
+      if(edit(el)){el.focus();el.click();return}
+      if (el.tagName==='VIDEO') return watch(el);
+      el.click();
+    }
+    function toggle(v,mode){
+      if(!v) return status();
+      if(mode==='pause'||(mode!=='play'&&!v.paused))v.pause();
+      else v.play().catch(()=>say('Play failed. Try the site’s Play button or another server.'));
+    }
+    function seek(v,by){
+      if(!v) return;
+      if(!v.seekable.length)return say('This video is not seekable yet.');
+      try{
+        v.currentTime=Math.max(0,Math.min(v.currentTime+by,Number.isFinite(v.duration)?v.duration:Infinity));
+        const t=Math.floor(v.currentTime);say(Math.floor(t/60)+' min  '+t%60+' sec',1000);
+      }catch{say('Seeking is unavailable on this video.')}
+    }
+    let restoreScreen=()=>{}, pendingFull=null, closing=false;
+    function exitBrowser(){
+      if(!document.fullscreenElement||!document.exitFullscreen)return;
+      closing=true;
+      try{Promise.resolve(document.exitFullscreen()).catch(()=>{closing=false})}
+      catch{closing=false}
+    }
+    function nativeScreen(box){
+      // Call synchronously from the click/OK event. Keep the overlay in the
+      // fullscreen document so Esc, the menu and status remain available.
+      const page=document.documentElement;
+      if(!page.requestFullscreen||document.fullscreenEnabled===false||document.fullscreenElement)return;
+      const request={box};
+      pendingFull=request;
+      try{
+        Promise.resolve(page.requestFullscreen({navigationUI:'hide'})).then(()=>{
+          if(pendingFull!==request)return;
+          pendingFull=null;
+          if(!activeBox&&document.fullscreenElement===page)exitBrowser();
+        }).catch(()=>{if(pendingFull===request)pendingFull=null});
+      }catch{pendingFull=null}
+    }
+    function fillScreen(box){
+      restoreScreen();
+      const changes=[];
+      function set(el,props){
+        const old=el.getAttribute('style');
+        const values=[];
+        for(const [key,value] of Object.entries(props)){
+          values.push([key,el.style.getPropertyValue(key),el.style.getPropertyPriority(key)]);
+          el.style.setProperty(key,value,'important');
+        }
+        const applied=el.getAttribute('style');
+        changes.push(()=>{
+          if(el.getAttribute('style')===applied){
+            if(old===null)el.removeAttribute('style');else el.setAttribute('style',old);
+          }else for(const [key,value,priority] of values.reverse())el.style.setProperty(key,value,priority);
+        });
+      }
+      // Promote the existing element in place. Reparenting an iframe restarts it.
+      function promote(el){
+        if(!el.showPopover||el.hasAttribute('popover'))return false;
+        try{
+          el.setAttribute('popover','manual');
+          el.showPopover();
+          if(!el.matches(':popover-open'))throw new Error('Unavailable');
+          changes.push(()=>{
+            try{if(el.matches(':popover-open'))el.hidePopover()}catch{}
+            el.removeAttribute('popover');
+          });
+          return true;
+        }catch{el.removeAttribute('popover');return false}
+      }
+      const parent=el=>el.parentElement||el.getRootNode()?.host;
+      const reset={transform:'none',translate:'none',scale:'none',rotate:'none',
+        'clip-path':'none',clip:'auto',mask:'none',filter:'none','backdrop-filter':'none',
+        perspective:'none',contain:'none','container-type':'normal','will-change':'auto',
+        'content-visibility':'visible','border-radius':'0',transition:'none',animation:'none'};
+      const full={'box-sizing':'border-box',position:'fixed',inset:'0',margin:'0',border:'0',
+        padding:'0',width:'100vw',height:'100vh','max-width':'none','max-height':'none',
+        'min-width':'0','min-height':'0','aspect-ratio':'auto',overflow:'hidden'};
+      nativeScreen(box);
+      set(document.documentElement,{overflow:'hidden'});
+      set(box,{...reset,...full,display:'block','z-index':'2147483646',background:'black','object-fit':'contain'});
+      const topLayer=promote(box);
+      if(topLayer){
+        set(host,{...full,background:'transparent','pointer-events':'none','z-index':'2147483647'});
+        const overlay=promote(host);
+        // A browser can put the root above existing layers on native entry.
+        // Keep both the player and the controls above it without reloading.
+        function lift(){
+          if(document.fullscreenElement!==document.documentElement||activeBox!==box)return;
+          for(const el of overlay?[box,host]:[box]){
+            try{
+              if(el.matches(':popover-open'))el.hidePopover();
+              el.showPopover();
+            }catch{}
+          }
+        }
+        document.addEventListener('fullscreenchange',lift);
+        changes.push(()=>document.removeEventListener('fullscreenchange',lift));
+      }else{
+        // Older TV engines lack popovers. Remove clipping in the entire host chain.
+        for(let el=parent(box);el&&el!==document.documentElement;el=parent(el)){
+          const props={...reset,'z-index':'2147483645',overflow:'visible'};
+          if(el.tagName==='STRMCX-EMBED')Object.assign(props,full,{display:'block'});
+          set(el,props);
+        }
+      }
+      restoreScreen=()=>{
+        restoreScreen=()=>{};
+        for(const undo of changes.reverse())undo();
+      };
+    }
+    function watch(v,box){
+      if(!v?.isConnected)return startPlayer();
+      activeVideo=v;activeBox=box||v.closest(playerSelector)||v;
+      previousFocus=target;point(null);
+      if(v.paused)toggle(v,'play');
+      fillScreen(activeBox);
+      say('OK  Play / pause     ◀ ▶  10 sec     Back  Menu     ↓  Page',3300);
+    }
+    function expand(frame){
+      if(!frame?.box.isConnected)return status();
+      previousFocus=target;activeBox=frame.box;point(null);
+      fillScreen(activeBox);
+      clearTimeout(hideButton);
+      button.classList.add('frame');button.hidden=false;
+      if(isStrm(activeBox)){
+        ping(activeBox,true);
+        say(stateFor(activeBox)?.video?'OK  Play / pause    ◀ ▶  10 seconds    Back  Menu':'Checking strm.cx controls…',3000);
+        setTimeout(()=>{
+          if(activeBox!==frame.box||view||stateFor(activeBox)?.video)return;
+          say('Use the player controls. See Playback check for connection status.',3500);
+        },2600);
+        return;
+      }
+      say(frame.box.tagName==='IFRAME'?'OK  Give keyboard control to player     •     Menu  Upper right':'Use the site controls. Move to the upper right for Remote menu.',4500);
+    }
+    function findPlay(el){
+      if(!el?.isConnected)return status();
+      point(el);
+      say('Select the highlighted Play button, then open Remote again.',4000);
+    }
+    function cancelWait(){clearTimeout(waitId);waitId=0}
+    function startPlayer(){
+      cancelWait();
+      const until=Date.now()+6000, page=location.href;
+      function attempt(){
+        if(view||location.href!==page||!enabled)return cancelWait();
+        const s=scan();
+        if(s.best){cancelWait();return watch(s.best.v,s.best.box)}
+        if(s.candidate){cancelWait();return expand(s.candidate)}
+        if(s.region){cancelWait();return expand({box:s.region})}
+        if(s.play){cancelWait();return findPlay(s.play)}
+        if(Date.now()>=until){cancelWait();return status()}
+        if(!waitId)say('Waiting for Miruro to load the player…',6100);
+        waitId=setTimeout(attempt,400);
+      }
+      attempt();
+    }
+    function leave(){
+      if(isStrm(activeBox)){
+        ping(activeBox,false);
+        if(ownsFocus(activeBox))activeBox.blur();
+      }
+      button.classList.remove('frame');button.hidden=true;
+      activeVideo=null;activeBox=null;restoreScreen();
+      exitBrowser();
+      point(visible(previousFocus)?previousFocus:null);
+    }
+    let wasFull=!!document.fullscreenElement;
+    document.addEventListener('fullscreenchange',()=>{
+      const exited=wasFull&&!document.fullscreenElement;
+      wasFull=!!document.fullscreenElement;
+      if(exited&&closing){closing=false;return}
+      if(document.fullscreenElement&&pendingFull&&!activeBox){exitBrowser();return}
+      // Browsers can consume Escape themselves when exiting native full screen.
+      if(exited && enabled && !view && (activeBox||location.pathname.startsWith('/watch/')))requestMenu();
+    });
+    function load(){
+      try{return JSON.parse(localStorage.getItem('miruroRemote.recent.v1')||'[]').filter(r=>typeof r.path==='string'&&r.path.startsWith('/watch/')&&local(r.path)&&typeof r.name==='string').slice(0,10)} catch{return []}
+    }
+    function record(){
+      if(!location.pathname.startsWith('/watch/'))return;
+      const params=new URLSearchParams();
+      for(const k of ['ep','episode','e','lang','audio']) {
+        const val=new URLSearchParams(location.search).get(k);
+        if(val && /^[a-z0-9._-]{1,20}$/i.test(val))params.set(k,val);
+      }
+      const path=location.pathname+(params.toString()?'?'+params:'');
+      const name=(document.querySelector('h1')?.textContent?.trim() || document.title || location.pathname.split('/').pop()).replace(/\s*[·|–-]\s*Miruro.*$/i,'').slice(0,100);
+      const recent=[{name,path},...load().filter(r=>r.path!==path)].slice(0,10);
+      try{localStorage.setItem('miruroRemote.recent.v1',JSON.stringify(recent))}catch{}
+    }
+    const go=raw=>{const u=local(raw);if(u)location.assign(u.href)};
+    function closeMenu(){
+      dim.hidden=true;view='';dim.classList.remove('pick');ring.classList.remove('preview');
+      previews=[];draw();
+    }
+    function select(i){
+      index=(i+menu.length)%menu.length;
+      Array.from(items.children).forEach((b,n)=>b.classList.toggle('on',n===index));
+      items.children[index].scrollIntoView({block:'nearest'});
+      if(view==='picker')preview();
+    }
+    function choose(i){const action=menu[i][1];closeMenu();action()}
+    function panel(title,rows,detail,kind){
+      cancelWait();
+      dim.classList.toggle('pick',kind==='picker');
+      ring.classList.toggle('preview',kind==='picker');
+      if(kind!=='picker')previews=[];
+      view=kind;menu=rows;note.hidden=true;dim.hidden=false;ring.hidden=true;$('#open').hidden=true;
+      $('#sub').textContent=title;$('footer').textContent=detail;items.replaceChildren();
+      rows.forEach(([name],n)=>{
+        const b=document.createElement('button');b.textContent=name;
+        b.onclick=()=>choose(n);
+        if(kind==='picker')b.onpointerenter=()=>{if(view==='picker'&&index!==n)select(n)};
+        items.append(b);
+      });
+      select(0);
+      // Pull keyboard focus out of the embedded player so arrows work immediately.
+      items.children[0].focus({preventScroll:true});
+    }
+    function recent(){
+      const rows=load().map(r=>[r.name,()=>go(r.path)]);
+      if (rows.length) rows.push(['Clear recent pages',()=>{try{localStorage.removeItem('miruroRemote.recent.v1')}catch{}recent()}]);
+      rows.push(['Back to menu',openMenu]);
+      panel('Recently opened',rows,'Last 10 watch links on this device. Miruro controls playback progress.','recent');
+    }
+    function titles(){
+      const rows=[],seen=new Set();
+      for(const a of list('a[href]')){
+        const u=local(a.href), match=u?.pathname.match(/^\/(info|watch)\/([^/]+)/);
+        if (!match || seen.has(match[2]))continue;
+        const name=(a.querySelector('img')?.alt || a.title || a.getAttribute('aria-label') || a.innerText.trim().split('\n')[0] || u.pathname.split('/').pop().replace(/-/g,' ')).trim();
+        if(!name) continue;
+        seen.add(match[2]);rows.push([name.slice(0,105),()=>go(u)]);
+      }
+      if(!rows.length)return say('No titles found yet. Wait for Miruro to load or use the page.');
+      panel('Titles on this page',rows,'↑ ↓  Choose a title     OK  Open     Back  Menu','titles');
+    }
+    function search(){
+      const field=()=>list('input[type=search],input[placeholder*="search" i],input[aria-label*="search" i],input[name="q"],input[name="search"]').find(edit);
+      const focus=()=>{const el=field();if(!el)return false;point(el);activate(el);return true};
+      if(focus())return;
+      const link=controls().find(el=>/search/i.test([el.title,el.getAttribute('aria-label'),el.getAttribute('href'),el.innerText?.trim().slice(0,15)].join(' ')) || el.querySelector('svg.lucide-search,[data-icon=search]'));
+      if(!link)return say('Search field unavailable. Select the search icon on the page.');
+      activate(link);setTimeout(focus,400);
+    }
+    function sizeOf(box){
+      const r=box.getBoundingClientRect();
+      return Math.round(r.width)+' × '+Math.round(r.height);
+    }
+    function frameName(f){
+      if(f.region)return 'Page layout';
+      try{
+        const u=new URL(f.box.getAttribute('src')||'',location.href);
+        if(!f.box.getAttribute('src')||!/^https?:$/.test(u.protocol))return 'Embedded frame';
+        return u.hostname;
+      }catch{return 'Embedded frame'}
+    }
+    let previews=[];
+    function preview(){
+      const f=previews[index];
+      if(!f?.box?.isConnected){ring.hidden=true;return}
+      const r=f.box.getBoundingClientRect();
+      const x=Math.max(8,r.left+7),y=Math.max(8,r.top+7);
+      Object.assign(ring.style,{left:x+'px',top:y+'px',width:Math.max(0,Math.min(innerWidth-8,r.right-7)-x)+'px',
+        height:Math.max(0,Math.min(innerHeight-8,r.bottom-7)-y)+'px'});
+      ring.hidden=false;
+      $('footer').textContent=frameName(f)+'\n↑ ↓  Preview     OK  Expand     Esc  Cancel';
+    }
+    function picker(){
+      const s=scan();
+      if(!s.options.length)return status();
+      previews=s.options;
+      const rows=previews.map((f,i)=>[(f.region?'Page area':'Frame '+(s.frames.indexOf(f)+1))+'   ·   '+sizeOf(f.box),()=>expand(f)]);
+      panel('Choose player',rows,'','picker');
+    }
+    function status(){
+      const s=scan(), v=s.best?.v;
+      diagnosticBox=null;
+      let info,rows=[];
+      if(v){
+        const state=['No data','Metadata loaded','Current frame','Buffered','Ready'][v.readyState];
+        const err=['','Stopped','Network error','Decode error','Unsupported source'][v.error?.code];
+        info=s.best.where+'  •  '+(err||state)+'  •  '+v.videoWidth+' × '+v.videoHeight+'  •  '+(v.paused?'Paused':'Playing');
+        rows.push(['Full-screen player',startPlayer]);
+      }else if(isStrm(s.candidate?.box)){
+        diagnosticBox=s.candidate.box;ping(diagnosticBox);
+        window.dispatchEvent(new Event('mr-check-player-access'));
+        info=playbackState(diagnosticBox);
+        rows.push(['Full-screen video',startPlayer]);
+      }else if(s.candidate){
+        const r=s.candidate.el.getBoundingClientRect();
+        info=frameName(s.candidate)+'  •  '+sizeOf(s.candidate.box)+'\n'+
+          (s.candidate.doc?'No video inside yet.':'Only the embedded player can control playback.');
+        rows.push(['Full-screen video',startPlayer]);
+      }else if(s.region){
+        const r=s.region.getBoundingClientRect();
+        info='Player area  •  '+Math.round(r.width)+' × '+Math.round(r.height)+'\nUse Miruro’s controls for playback.';
+        rows.push(['Expand player area',startPlayer]);
+      }else if(s.play){
+        info='Play button found. Select it to load the episode.';
+        rows.push(['Go to Play button',()=>findPlay(s.play)]);
+      }else{
+        info=s.count?'Video is hidden or has no size.':'No player detected. Check the episode and server on Miruro.';
+        rows.push(['Look for player again',startPlayer]);
+      }
+      if(!diagnosticBox)info+='\n'+s.count+' video elements  •  '+s.frames.length+' visible frames  •  '+blocked+' blocked links or pop-ups';
+      if(s.options.length)rows.push(['Choose player',picker]);
+      rows.push(['Return to page',()=>{}],['Check again',status],['Reload page',()=>location.reload()],['Back to menu',openMenu]);
+      panel('Playback check  /  v0.1.6',rows,info,'status');
+    }
+    function openMenu(){
+      const rows=[['Use Miruro page',()=>{if(!visible(target))move(1,0)}],['Search Miruro',search],['Titles on this page',titles]];
+      if(location.pathname.startsWith('/info/'))rows.push(['Open watch page',()=>go(location.pathname.replace(/^\/info\//,'/watch/'))]);
+      const s=scan();
+      if(s.best)rows.unshift(['Full-screen player',startPlayer]);
+      else if(s.candidate){
+        ping(s.candidate.box);
+        rows.unshift(['Full-screen video',startPlayer]);
+      }
+      else if(s.region)rows.unshift(['Expand player area',startPlayer]);
+      else if(s.play)rows.unshift(['Go to Play button',()=>findPlay(s.play)]);
+      else if(location.pathname.startsWith('/watch/'))rows.unshift(['Find episode player',startPlayer]);
+      if(s.options.length&&!s.best)rows.splice(1,0,['Choose player',picker]);
+      rows.push(['Recently opened',recent],['Trending',()=>go('/trending')],['Miruro home',()=>go('/')],['Previous page',()=>history.back()],['Playback check',status],['Use site controls',()=>{
+        enabled=false;window.open=original;point(null);say('Site controls active. Press Back to restore Remote.',4000);
+      }]);
+      panel('miruro.cx   /   v0.1.6',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
+    }
+    showRemote=()=>{
+      if(!host.isConnected) document.documentElement.append(host);
+      if(!enabled){enabled=true;window.open=guard}
+      cancelWait();if(activeBox||document.fullscreenElement)leave();
+      openMenu();
+    };
+    let hideButton;
+    const button=$('#open');
+    function reveal(){
+      if(view||!enabled||document.fullscreenElement||button.classList.contains('frame'))return;
+      button.hidden=false;
+      clearTimeout(hideButton);
+      hideButton=setTimeout(()=>button.hidden=true,3500);
+    }
+    window.addEventListener('pointermove',reveal,true);
+    button.onclick=requestMenu;
+    $('#dim').onclick=e=>{if(e.target===dim)closeMenu()};
+    const keys={37:'ArrowLeft',38:'ArrowUp',39:'ArrowRight',40:'ArrowDown',13:'Enter',10009:'Back',27:'Back',8:'Back',415:'Play',19:'Pause',10252:'Toggle',413:'Stop',417:'Forward',412:'Rewind'};
+    const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+    onKey=e=>{
+      const k=backKey(e)?'Back':keys[e.keyCode]||({MediaPlayPause:'Toggle'}[e.key]||e.key);
+      if(e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;
+      if(edit(document.activeElement) && !view){
+        if(k!=='Back'||e.keyCode===8)return;
+        document.activeElement.blur();e.stopImmediatePropagation();e.preventDefault();
+        if(location.pathname.startsWith('/watch/'))requestMenu();
+        return;
+      }
+      if(!enabled && k!=='Back')return;
+      if(!view && activeBox && isStrm(activeBox) && (e.key===' '||e.keyCode===32)){
+        e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)sendCommand(activeBox,'toggle');return;
+      }
+      if(!arrows[k]&&!['Enter','Back','Play','Pause','Toggle','Stop','Forward','Rewind'].includes(k))return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(e.repeat && ['Enter','Back','Toggle'].includes(k))return;
+      if(!enabled)return requestMenu();
+      if(view){
+        if(k==='Back'||k==='ArrowLeft')return view==='menu'?closeMenu():openMenu();
+        if(k==='ArrowUp'||k==='ArrowDown')return select(index+(k==='ArrowUp'?-1:1));
+        if(k==='Enter'||k==='ArrowRight')choose(index);
+        return;
+      }
+      if(k==='Back')return requestMenu();
+      if(isStrm(activeBox)&&!activeVideo){
+        if(k==='ArrowDown')return leave();
+        const action=tvKeys[e.keyCode]||playerKeys[e.key]||({Toggle:'toggle',Play:'play',Pause:'pause',Stop:'stop',Forward:'next10',Rewind:'back10'})[k];
+        if(action&&stateFor(activeBox)?.video)return sendCommand(activeBox,action);
+        if(k==='Enter'){
+          activeBox.focus({preventScroll:true});
+          say('Using player controls. Try Space or click Play inside the episode.');
+          return;
+        }
+      }
+      if(activeBox&&!activeVideo){
+        if(k==='ArrowDown'||k==='Stop')leave();
+        else if(k==='Enter'&&activeBox.tagName==='IFRAME'){
+          activeBox.focus({preventScroll:true});
+          say('Player focused. Try Space to pause. Upper right opens Remote.',3600);
+        }
+        else say('Use the embedded player’s own controls.');
+        return;
+      }
+      const v=activeVideo || ((document.fullscreenElement||['Play','Pause','Stop','Toggle','Forward','Rewind'].includes(k))?video():null);
+      if(k==='Stop'){if(v)v.pause();leave();return}
+      if(k==='Play'||k==='Pause'||k==='Toggle')return toggle(v,k.toLowerCase());
+      if(k==='Forward'||k==='Rewind')return seek(v,k==='Forward'?10:-10);
+      if(activeVideo || (document.fullscreenElement&&v)){
+        if(k==='Enter')toggle(v);
+        if(k==='ArrowLeft'||k==='ArrowRight')seek(v,k==='ArrowRight'?10:-10);
+        if(k==='ArrowDown')leave();
+        if(k==='ArrowUp' && v){const t=Math.floor(v.currentTime);say(Math.floor(t/60)+' min  '+t%60+' sec   •   '+(v.videoHeight?v.videoHeight+'p':'Loading'));}
+        return;
+      }
+      if(k==='Enter')return visible(target)?activate(target):openMenu();
+      if(arrows[k])move(...arrows[k]);
+    };
+    setInterval(()=>{
+      if(lastURL!==location.href){
+        lastURL=location.href;cancelWait();if(activeBox)leave();point(null);
+        setTimeout(record,1500);
+      }
+      if(activeBox&&(!activeBox.isConnected || (activeVideo&&!activeVideo.isConnected))){
+        const replace=!activeBox.isConnected&&knownFrames.has(activeBox)&&enabled&&!view;
+        leave();
+        if(replace){
+          const next=scan().candidate;
+          if(isStrm(next?.box))expand(next);
+        }
+      }
+      if(activeBox && !activeVideo && (activeBox.tagName!=='IFRAME'||activeBox.contentDocument) && activeBox.isConnected){
+        const found=scan().best;
+        if(found && (found.box===activeBox||activeBox.contains(found.box)))activeVideo=found.v;
+      }
+      if(target||view==='picker')draw();
+    },500);
+    setTimeout(record,1800);
+    if(pending)requestMenu();
+    else {
+      reveal();
+      say('Miruro Remote 0.1.6     •     Esc or Back for menu',4200);
+    }
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
