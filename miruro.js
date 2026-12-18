@@ -1,4 +1,4 @@
-// Miruro Remote 0.1.6 • Unofficial, client-side controls. No network or account API.
+// Miruro Remote 0.1.7 • Unofficial, client-side controls. No network or account API.
 (() => {
   'use strict';
   const hosts = ['www.miruro.cx','miruro.cx'];
@@ -31,9 +31,12 @@
     }
     function report(action='poll',result=''){
       const v=media();
-      send('state',{action,result,video:!!v,paused:v?.paused!==false,
+      send('state',{action,result,video:!!v,paused:v?.paused!==false||!!v?.ended||v?.playbackRate===0,
         position:Math.floor(v?.currentTime||0),width:v?.videoWidth||0,height:v?.videoHeight||0,
         seekable:!!v?.seekable?.length,error:v?.error?.code||0});
+    }
+    for(const type of ['playing','pause','ended','emptied','error']){
+      document.addEventListener(type,e=>{if(peer&&e.target?.tagName==='VIDEO')report()},true);
     }
     async function control(action){
       const v=media();
@@ -218,6 +221,139 @@
       const c=connections.get(box);
       return isStrm(box)&&c&&c.src===box.src&&Date.now()-c.at<5500?c:null;
     }
+    // Screen-saver suppression belongs to the top-level episode page only.
+    // Rely on recent media progress rather than a loaded player or fullscreen.
+    const awake=(()=>{
+      let wanted=false, generation=0, hidden=false, native=null, nativeState='', lock=null;
+      let requesting=false, retryAt=0, webState='', releaseTimer=0, nativeToken=0;
+      let current=null, src='', time=-1, moved=0;
+      function label(){
+        if(!wanted)return nativeState==='restore failed'?'Screen saver • Restore failed':'Keep awake • Idle';
+        if(nativeState==='active')return 'Keep awake • Samsung';
+        if(lock&&!lock.released)return 'Keep awake • Browser';
+        if(nativeState==='pending'||requesting)return 'Keep awake • Requesting';
+        return 'Keep awake • '+(webState||'Unavailable');
+      }
+      function webLock(){
+        if(!wanted||requesting||lock||nativeState==='active'||nativeState==='pending'||Date.now()<retryAt)return;
+        const token=generation;
+        const fail=err=>{
+          if(token!==generation)return;
+          requesting=false;webState=err?.name==='NotAllowedError'?'Browser denied':'Unavailable';retryAt=Date.now()+15000;
+        };
+        try{
+          if(!navigator.wakeLock?.request){webState='Unavailable';return}
+          requesting=true;
+          navigator.wakeLock.request('screen').then(handle=>{
+            if(!wanted||token!==generation||nativeState==='active'){
+              Promise.resolve(handle.release()).catch(()=>{});return;
+            }
+            requesting=false;lock=handle;webState='';
+            handle.addEventListener('release',()=>{
+              if(lock!==handle)return;
+              lock=null;retryAt=Date.now()+1000;webState='Released';
+            },{once:true});
+          },fail);
+        }catch(err){fail(err)}
+      }
+      function releaseWeb(){
+        const held=lock;lock=null;requesting=false;
+        if(held)try{Promise.resolve(held.release()).catch(()=>{})}catch{}
+      }
+      function restoreTV(api,attempt=0){
+        const token=++nativeToken;
+        nativeState='';
+        const retry=()=>{
+          if(token!==nativeToken||native===api)return;
+          nativeState='restore failed';
+          if(attempt<2)releaseTimer=setTimeout(()=>{if(token===nativeToken)restoreTV(api,attempt+1)},500);
+        };
+        try{
+          api.setScreenSaver(api.AppCommonScreenSaverState?.SCREEN_SAVER_ON??1,()=>{if(token===nativeToken)nativeState=''},retry);
+        }catch{retry()}
+      }
+      function startTV(){
+        let api;
+        try{api=window.webapis?.appcommon}catch{}
+        if(typeof api?.setScreenSaver!=='function'){webLock();return}
+        const token=++nativeToken;
+        native=api;nativeState='pending';
+        const fallback=()=>{
+          if(token!==nativeToken||!wanted||nativeState!=='pending')return;
+          nativeState='unconfirmed';webLock();
+        };
+        try{
+          api.setScreenSaver(api.AppCommonScreenSaverState?.SCREEN_SAVER_OFF??0,()=>{
+            if(token!==nativeToken||!wanted){
+              if(!native)restoreTV(api);
+              return;
+            }
+            nativeState='active';releaseWeb();
+          },fallback);
+          setTimeout(fallback,1600);
+        }catch{fallback()}
+      }
+      function set(on){
+        if(on===wanted){if(on)webLock();return}
+        wanted=on;generation++;retryAt=0;webState='';
+        if(on){clearTimeout(releaseTimer);startTV();return}
+        releaseWeb();
+        const api=native;native=null;
+        if(api)restoreTV(api);
+      }
+      function stop(){
+        current=null;src='';time=-1;moved=0;set(false);
+      }
+      function allowed(){
+        return !hidden&&!document.hidden&&location.pathname.startsWith('/watch/');
+      }
+      function eligible(el){
+        if(!el?.isConnected || el.ownerDocument?.defaultView==null)return false;
+        const r=el.getBoundingClientRect();
+        return r.width>=160&&r.height>=90&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth&&visible(el);
+      }
+      function observe(el,playing,position,source){
+        if(!allowed()){stop();return}
+        if(!playing||!Number.isFinite(position)||!eligible(el)){
+          if(el===current)stop();
+          return;
+        }
+        if(current!==el||source!==src){
+          if(current && current!==el && (activeBox===current||area(current)>area(el)) && eligible(current))return;
+          stop();current=el;src=source;time=position;return;
+        }
+        if(position>time+.01)moved=Date.now();
+        time=position;
+        set(!!moved&&Date.now()-moved<6500);
+      }
+      function direct(v){
+        if(v?.tagName!=='VIDEO')return;
+        observe(v,!v.paused&&!v.ended&&!v.error&&v.readyState>=2&&v.playbackRate>0,
+          v.currentTime,v.currentSrc);
+      }
+      function frame(box,c){
+        observe(box,c.video&&!c.paused&&!c.error,c.position,c.src);
+      }
+      function tick(){
+        if(!allowed()){stop();return}
+        if(current&&(!eligible(current)||(current.tagName==='IFRAME'&&(!stateFor(current)||current.src!==src))))stop();
+        if(current?.tagName==='VIDEO')direct(current);
+        else if(!current){
+          const v=activeVideo||document.querySelector('video');
+          if(v)direct(v);
+        }
+        if(moved&&Date.now()-moved>=6500)stop();
+        if(wanted)webLock();
+      }
+      for(const name of ['play','playing','timeupdate','pause','ended','emptied','error'])
+        document.addEventListener(name,e=>{if(e.target?.tagName==='VIDEO')direct(e.target)},true);
+      document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else tick()});
+      window.addEventListener('pagehide',()=>{hidden=true;stop()});
+      window.addEventListener('pageshow',()=>{hidden=false;tick()});
+      document.addEventListener('freeze',stop);
+      setInterval(tick,1000);
+      return {frame,label,stop};
+    })();
     function ping(box,expanded=activeBox===box){
       if(!isStrm(box))return;
       if(!knownFrames.has(box)){
@@ -250,7 +386,7 @@
       if(!c.video)return 'strm.cx connected • No video found inside the frame yet.';
       if(c.error)return 'strm.cx connected • Media error '+c.error;
       return 'strm.cx connected • '+(c.paused?'Paused':'Playing')+' • '+timeText(c.position)+
-        (c.height?' • '+c.height+'p':'')+'\n'+(c.seekable?'10-second seeking available':'Seeking unavailable');
+        (c.height?' • '+c.height+'p':'')+'\n'+(c.seekable?'10-second seeking available':'Seeking unavailable')+'\n'+awake.label();
     }
     let diagnosticBox=null, accessStatus='unknown';
     window.addEventListener('mr-access-status',e=>{
@@ -263,7 +399,7 @@
       if(!box)return;
       if(m.type==='ready'){ping(box);return}
       if(m.type==='menu'&&(activeBox===box||ownsFocus(box))){requestMenu();return}
-      if(!enabled)return;
+      if(!enabled&&m.type!=='state')return;
       if(m.type==='leave'&&activeBox===box){leave();return}
       if(m.type!=='state')return;
       const previous=stateFor(box);
@@ -271,6 +407,7 @@
       const c={at:Date.now(),src:box.src,video:m.video===true,paused:m.paused===true,seekable:m.seekable===true,
         position:num(m.position),height:num(m.height),error:num(m.error)};
       connections.set(box,c);
+      awake.frame(box,c);
       if(view==='status'&&diagnosticBox===box)$('footer').textContent=playbackState(box);
       if(activeBox!==box||view)return;
       if(m.action==='poll'){
@@ -756,10 +893,10 @@
         info=s.count?'Video is hidden or has no size.':'No player detected. Check the episode and server on Miruro.';
         rows.push(['Look for player again',startPlayer]);
       }
-      if(!diagnosticBox)info+='\n'+s.count+' video elements  •  '+s.frames.length+' visible frames  •  '+blocked+' blocked links or pop-ups';
+      if(!diagnosticBox)info+='\n'+awake.label()+'\n'+s.count+' video elements  •  '+s.frames.length+' visible frames  •  '+blocked+' blocked links or pop-ups';
       if(s.options.length)rows.push(['Choose player',picker]);
       rows.push(['Return to page',()=>{}],['Check again',status],['Reload page',()=>location.reload()],['Back to menu',openMenu]);
-      panel('Playback check  /  v0.1.6',rows,info,'status');
+      panel('Playback check  /  v0.1.7',rows,info,'status');
     }
     function openMenu(){
       const rows=[['Use Miruro page',()=>{if(!visible(target))move(1,0)}],['Search Miruro',search],['Titles on this page',titles]];
@@ -777,7 +914,7 @@
       rows.push(['Recently opened',recent],['Trending',()=>go('/trending')],['Miruro home',()=>go('/')],['Previous page',()=>history.back()],['Playback check',status],['Use site controls',()=>{
         enabled=false;window.open=original;point(null);say('Site controls active. Press Back to restore Remote.',4000);
       }]);
-      panel('miruro.cx   /   v0.1.6',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
+      panel('miruro.cx   /   v0.1.7',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
     }
     showRemote=()=>{
       if(!host.isConnected) document.documentElement.append(host);
@@ -857,7 +994,7 @@
     };
     setInterval(()=>{
       if(lastURL!==location.href){
-        lastURL=location.href;cancelWait();if(activeBox)leave();point(null);
+        lastURL=location.href;awake.stop();cancelWait();if(activeBox)leave();point(null);
         setTimeout(record,1500);
       }
       if(activeBox&&(!activeBox.isConnected || (activeVideo&&!activeVideo.isConnected))){
@@ -878,7 +1015,7 @@
     if(pending)requestMenu();
     else {
       reveal();
-      say('Miruro Remote 0.1.6     •     Esc or Back for menu',4200);
+      say('Miruro Remote 0.1.7     •     Esc or Back for menu',4200);
     }
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
