@@ -1,0 +1,78 @@
+name: Refresh Miruro CDN
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - miruro.js
+      - package.json
+      - .github/workflows/refresh-jsdelivr.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: miruro-cdn-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Purge and verify both TizenBrew download paths
+        shell: python
+        run: |
+          import json
+          import os
+          import time
+          from http.client import HTTPException
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          files = ["miruro.js", "package.json"]
+          pending = {
+              f"/gh/{repo}{ref}/{name}": Path(name).read_bytes()
+              for ref in ("", "@main") for name in files
+          }
+
+          def fetch(host, path):
+              with urlopen(f"https://{host}.jsdelivr.net{path}", timeout=12) as response:
+                  return response.read()
+
+          # A successful purge can still be followed by a stale response.
+          # Check the exact URLs TizenBrew uses, without a cache-busting query.
+          for delay in (0, 45, 120):
+              if not pending:
+                  break
+              time.sleep(delay)
+              for path in pending:
+                  try:
+                      result = json.loads(fetch("purge", path))
+                      info = result["paths"][path]
+                      if result["status"] != "finished" or info.get("throttled"):
+                          print(f"::warning::Purge not confirmed for {path}")
+                  except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
+                      print(f"::warning::Purge failed for {path} ({error})")
+
+              time.sleep(8)
+              for path in list(pending):
+                  try:
+                      if fetch("cdn", path) == pending[path]:
+                          print(f"Verified {path}")
+                          del pending[path]
+                      else:
+                          print(f"Content still differs for {path}")
+                  except (OSError, HTTPException) as error:
+                      print(f"::warning::Could not check {path} ({error})")
+
+          if pending:
+              raise SystemExit("Could not verify the following URLs on jsDelivr: " + ", ".join(pending))
+          print("All four CDN files match this commit.")
