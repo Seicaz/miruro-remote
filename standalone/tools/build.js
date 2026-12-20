@@ -28,8 +28,9 @@ async function build() {
     notices.push(name+' '+JSON.parse(read(path.join(base,'package.json'))).version+'\n'+read(path.join(base,'LICENSE')));
   }
   fs.writeFileSync(dir+'/NOTICE.txt',notices.join('\n\n'));
+  fs.copyFileSync('service/index.js',dir+'/service/index.js');
   await esbuild.build({
-    entryPoints:['service/index.js'],outfile:dir+'/service/index.js',bundle:true,platform:'node',
+    entryPoints:['service/engine.js'],outfile:dir+'/service/engine.js',bundle:true,platform:'node',
     target:'node10',format:'cjs',external:['bufferutil','utf-8-validate'],
     plugins:[{name:'tv-bundle',setup(builder){
       builder.onResolve({filter:/^tv-assets$/},()=>({path:'source',namespace:'tv'}));

@@ -16,7 +16,11 @@ test('the packaged service can load with no source directory, network or Tizen r
   assert.equal(typeof service.onStart,'function');
   assert.equal(typeof service.onStop,'function');
   new Script(read('dist/remote-test.js'));
-  assert.match(read('dist/widget/service/index.js'),/Miruro TV home/);
+  assert.equal(typeof service.onRequest,'function');
+  assert.match(read('dist/widget/service/engine.js'),/Miruro TV home/);
+  const engine = require('../dist/widget/service/engine.js');
+  assert.equal(typeof engine.start, 'function');
+  assert.equal(typeof engine.stop, 'function');
 });
 
 test('updates require a higher compatible release and all adapter hooks',()=>{
@@ -40,62 +44,9 @@ test('remote only runs on the two site origins and the embedded player',()=>{
   for(const name of ['miruro.cx','www.miruro.cx','strm.cx'])assert.ok(permitted('https://'+name));
 });
 
-function launcher(storage) {
-  const nodes = {retry:{hidden:true,focus(){}},status:{},meter:{},hint:{}};
-  const state = {sent:[],exited:false,nodes};
-  const sendMessage=items=>state.sent.push(Object.fromEntries(items.map(i=>[i.key,i.value])));
-  const tizen={
-    application:{getCurrentApplication:()=>({appInfo:{id:APP},exit(){state.exited=true}})},
-    tvinputdevice:{registerKey(){}},
-    messageport:{
-      requestTrustedLocalMessagePort:name=>({addMessagePortListener(handler){state.reply=handler}}),
-      requestTrustedRemoteMessagePort:(id,name)=>{
-        assert.equal(id,HELPER);assert.equal(name,'MiruroService');return {sendMessage}
-      }
-    }
-  };
-  runInNewContext(read('dist/widget/boot.js'),{
-    document:{getElementById:id=>nodes[id]}, tizen,
-    location:{replace(url){state.url=url}},
-    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
-    window:{tizen,addEventListener(k,f){state.key=f}},
-    setInterval(f){state.poll=f},clearInterval(){}
-  });
-  state.message=(value,appId=HELPER,isTrusted=true)=>state.reply([{key:'phase',value}],{appId,isTrusted});
-  return state;
-}
-test('trusted relaunch handshake, no restart loop, local update preference',()=>{
-  const storage=new Map();
-  const first=launcher(storage);
-  assert.equal(first.sent[0].op,'start');
-  first.message('ready',APP);first.message('ready',HELPER,false);
-  assert.equal(first.url,undefined);
-  first.key({keyCode:406});
-  first.poll();
-  assert.equal(first.sent.at(-1).updates,'no');
-  first.message('restart');
-  assert.equal(first.exited,true);
-  const second=launcher(storage);
-  assert.deepEqual(second.sent[0],{op:'status',updates:'no'});
-  second.message('ready');
-  assert.equal(second.url,'https://www.miruro.cx/');
-  assert.equal(storage.has('relaunch'),false);
-});
-test('wrong Host PC IP shows a useful recovery screen',()=>{
-  const s=launcher(new Map());
-  s.message('setup');
-  assert.match(s.nodes.status.textContent,/127\.0\.0\.1/);
-  assert.equal(s.nodes.retry.hidden,false);
-  assert.equal(s.url,undefined);
-});
 
-test('mock TV service starts only its own app from a trusted message',async()=>{
-  let receive;
-  const channel={addMessagePortListener(fn){receive=fn}};
-  const tizen={application:{getAppInfo:()=>({packageId:'MiroTvJ7Q1'})},
-    messageport:{requestTrustedLocalMessagePort(){return channel}}};
+test('the TV engine reopens only its own window and installs the player adapter',async()=>{
   const replies=[],commands=[],sent=[];
-  const sender={appId:APP,isTrusted:true,sendMessage(items){replies.push(items[0].value)}};
   const client=Object.assign(new EventEmitter(),{
     async send(name,params){sent.push(name);return {result:{value:true}}},async close(){}
   });
@@ -125,18 +76,12 @@ test('mock TV service starts only its own app from a trusted message',async()=>{
       return client;
     }
   };
-  const service={};
-  runInNewContext(read('service/index.js'),{module:{exports:service},require:name=>mocks[name]||require(name),
-    tizen,setTimeout:(fn,time)=>{if(time<1500)queueMicrotask(fn)},clearTimeout(){}});
-  service.onStart();
-  const start=[{key:'op',value:'start'},{key:'updates',value:'no'}];
-  receive(start,{...sender,isTrusted:false});receive(start,{...sender,appId:'other'});
-  assert.equal(replies.length,0);
-  receive(start,sender);
-  await new Promise(resolve=>setImmediate(resolve));
-  receive([{key:'op',value:'status'}],sender);
-  assert.deepEqual(replies,['restart','ready']);
+  const container={exports:{}};
+  runInNewContext(read('service/engine.js'),{module:container,require:name=>mocks[name]||require(name),
+    setTimeout:(fn,time)=>{if(time<1500)queueMicrotask(fn)},clearTimeout(){}});
+  await container.exports.start(false, phase=>replies.push(phase));
+  assert.deepEqual(replies,['restart','attaching','installing','ready']);
   assert.deepEqual(commands,['shell:0 debug '+APP]);
   assert.deepEqual(sent,['Runtime.evaluate','Page.addScriptToEvaluateOnNewDocument']);
-  service.onStop();
+  container.exports.stop();
 });

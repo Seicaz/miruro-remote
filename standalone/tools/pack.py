@@ -28,6 +28,6 @@ with zipfile.ZipFile(outfile, "w") as archive:
             archive.writestr(item, file.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 with zipfile.ZipFile(outfile) as archive:
     assert archive.testzip() is None
-    assert set(archive.namelist()) == {"config.xml", "index.html", "boot.js", "service/index.js",
+    assert set(archive.namelist()) == {"config.xml", "index.html", "boot.js", "service/index.js", "service/engine.js",
                                       "icon.png", "night.svg", "mark.svg", "NOTICE.txt"}
 print(hashlib.sha256(outfile.read_bytes()).hexdigest(), outfile)

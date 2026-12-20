@@ -1,182 +1,106 @@
 'use strict';
-// The companion handles this package only. No network listener, command API,
-// external app selection, or requests from the hosted website.
-const adb = require('adbhost');
-const cdp = require('chrome-remote-interface');
-const http = require('http');
-const https = require('https');
-const os = require('os');
-const {URL} = require('url');
-const { adapt, newer, permitted } = require('./integrate');
-const assets = require('tv-assets');
-const APP = 'MiroTvJ7Q1.MiruroTV';
-const PACKAGE = 'MiroTvJ7Q1';
-const LOCAL = '127.0.0.1';
-const pause = ms => new Promise(done => setTimeout(done, ms));
-const bundled = adapt(assets.remote, assets);
-let channel, session, phase = 'idle';
+// Tizen loads this entry point before it invokes onStart. Keep Node
+// dependencies and the web adapter out of the initial port registration.
+var APP = 'MiroTvJ7Q1.MiruroTV';
+var OPERATION = 'http://tizen.org/appcontrol/operation/service';
+var channel, engine, challenge, owner, waiting, phase = 'idle';
 
-function get(transport, url, limit, timeout) {
-  return new Promise((resolve, reject) => {
-    const request = transport.get(url, res => {
-      if (res.statusCode !== 200) { res.resume(); reject(new Error('Unavailable')); return; }
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', chunk => {
-        body += chunk;
-        if (body.length > limit) request.destroy(new Error('Oversize response'));
-      });
-      res.on('error', reject);
-      res.on('end', () => resolve(body));
-    });
-    const timer = setTimeout(() => request.destroy(new Error('Timed out')), timeout);
-    request.on('close', () => clearTimeout(timer));
-    request.on('error', reject);
-  });
+function read(items, key) {
+  for (var i = 0; items && i < items.length; ++i) {
+    if (items[i].key !== key) continue;
+    var value = items[i].value;
+    return typeof value === 'string' ? value : value && value[0];
+  }
 }
-async function enabled() {
+
+// Open the known, same-author launcher port explicitly. Never rely on the
+// runtime supplying a return port in the listener's optional second argument.
+function notify(id, state, token) {
   try {
-    const data = JSON.parse(await get(http, 'http://127.0.0.1:8001/api/v2/', 100000, 1500)).device;
-    if (!data || data.developerMode == null || !data.developerIP) return true;
-    return ['1','true'].includes(String(data.developerMode)) && [LOCAL, '1.0.0.127'].includes(data.developerIP);
-  } catch (_) {
-    // Some firmware omits the status endpoint. The local TV SDK connection
-    // still requires Developer Mode and the TV's Host PC setting.
-    return true;
-  }
+    var remote = tizen.messageport.requestTrustedRemoteMessagePort(APP, 'MiruroView');
+    var items = [{key:'id',value:id}, {key:'phase',value:state}];
+    if (token) items.push({key:'token',value:token});
+    remote.sendMessage(items);
+  } catch (_) { /* the launcher polls again after the window reopens */ }
 }
-async function update() {
+
+function handle(id, op, updates) {
+  if (op === 'status' && phase === 'idle') return 'lost';
+  if (op !== 'start' || id === owner || !/^(idle|setup|lost|.*-failed)$/.test(phase)) return phase;
+  owner = id;
+  phase = 'checking';
+  notify(id, phase);
+  function report(next) {
+    if (owner !== id) return;
+    phase = next;
+    // The first AppControl reply must reach the launcher before the
+    // developer relaunch. A generic "checking" reply would lose this signal.
+    if (waiting && waiting.id === id) {
+      var first = waiting;
+      waiting = null;
+      answer(first.request,id,phase);
+    }
+    notify(id, phase);
+  }
   try {
-    const source = await get(https,
-      'https://raw.githubusercontent.com/Seicaz/miruro-remote/main/miruro.js', 220000, 3000);
-    if (newer(source, assets.remote)) return adapt(source, assets);
-  } catch (_) { /* Bundle remains usable offline or after an incompatible change. */ }
-  return null;
-}
-function reopen() {
-  // Fixed SDK launch for this widget, on this TV, after its first window exits.
-  return new Promise((resolve, reject) => {
-    const client = adb.createConnection({host: LOCAL, port: 26101});
-    const socket = client._stream;
-    let text = '', settled = false;
-    const timer = setTimeout(() => finish(), 9000);
-    function finish(port) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (port >= 1024 && port <= 65535) {
-        setTimeout(() => socket.end(), 1000);
-        resolve(port);
-      } else { socket.destroy(); reject(new Error('TV launch unavailable')); }
-    }
-    socket.on('error', () => finish());
-    socket.on('close', () => finish());
-    socket.once('connect', () => {
-      const stream = client.createStream('shell:0 debug MiroTvJ7Q1.MiruroTV');
-      stream.on('error', () => finish());
-      stream.on('data', chunk => {
-        text += chunk.toString();
-        const result = /debug[^:\r\n]*:\s*(\d{4,5})\b/i.exec(text);
-        if (result) finish(Number(result[1]));
-      });
-    });
-  });
-}
-function widgetTarget(list) {
-  const target = list.find(t => t.webSocketDebuggerUrl &&
-    /^(file|widget|app):\/\/.*\/index\.html([?#].*)?$/i.test(t.url) &&
-    (t.title === 'Miruro TV' || t.url.includes('MiroTvJ7Q1')));
-  if (!target) throw new Error('Waiting for local Miruro TV window');
-  return target;
-}
-async function attach(port) {
-  // Some TVs bind the app inspector only to their own network interface.
-  const hosts = [LOCAL];
-  let interfaces = {};
-  try { interfaces = os.networkInterfaces(); } catch (_) { /* Loopback only. */ }
-  for (const name of Object.keys(interfaces)) {
-    for (const a of interfaces[name]) {
-      if (!a.internal && (a.family === 'IPv4' || a.family === 4)) hosts.push(a.address);
-    }
+    engine = require('./engine.js');
+    engine.start(updates, report).catch(function () { report('engine-failed'); });
+  } catch (error) {
+    report(error.name === 'SyntaxError' ? 'runtime-failed' : 'load-failed');
   }
-  for (let attempt = 0; attempt < 16; attempt++) {
-    await pause(400);
-    let client;
-    try {
-      const host = hosts[attempt % hosts.length];
-      client = await cdp({host, port, protocol: {domains: []}, target(list) {
-        const item = widgetTarget(list);
-        const endpoint = new URL(item.webSocketDebuggerUrl);
-        if (endpoint.protocol !== 'ws:' || Number(endpoint.port) !== port) throw new Error('Unexpected TV port');
-        endpoint.hostname = host;
-        return {webSocketDebuggerUrl: endpoint.href};
-      }});
-      const check = await client.send('Runtime.evaluate', {
-        expression: "!!document.getElementById('miruro-shell') && tizen.application.getCurrentApplication().appInfo.id === 'MiroTvJ7Q1.MiruroTV'",
-        returnByValue: true
-      });
-      if (check.result.value === true) return client;
-    } catch (_) { /* The relaunched window can take several seconds to appear. */ }
-    if (client) await client.close().catch(() => {});
-  }
-  throw new Error('Miruro TV window unavailable');
+  return phase;
 }
-async function install(client, fresh) {
-  // Only locally packaged code can run at document creation. The page adapter
-  // itself checks the origin before registering any listeners.
-  if (!fresh) {
-    try {
-      await client.send('Page.addScriptToEvaluateOnNewDocument', {source: bundled});
+
+function incoming(items, sender) {
+  if (sender && (sender.appId !== APP || sender.isTrusted === false)) return;
+  var id = read(items,'id');
+  if (!/^[a-f0-9]{32}$/.test(id)) return;
+  // If the platform omits the sender, require a round trip to the specific
+  // trusted launcher port before allowing that window to request a start.
+  if (!sender || sender.isTrusted !== true) {
+    if (!challenge || challenge.id !== id || challenge.token !== read(items,'token')) {
+      try {
+        if (!challenge || challenge.id !== id) {
+          challenge = {id:id,token:require('crypto').randomBytes(16).toString('hex')};
+        }
+        notify(id,'confirm',challenge.token);
+      } catch (_) { notify(id,'identity-failed'); }
       return;
-    } catch (_) { /* Older engines use the same context events as TizenBrew. */ }
+    }
   }
-  client.on('Runtime.executionContextCreated', ({context}) => {
-    if (!permitted(context.origin) || (context.auxData && context.auxData.isDefault === false)) return;
-    const run = expression => client.send('Runtime.evaluate', {contextId: context.id, expression});
-    run(fresh || bundled).then(reply => {
-      if (fresh && reply.exceptionDetails) return run(bundled);
-    }).catch(() => {}); // Page or frame already navigated.
-  });
-  await client.send('Runtime.enable');
+  notify(id, handle(id,read(items,'op'),read(items,'updates') === 'yes'));
 }
-function respond(port, state) {
-  try { port.sendMessage([{key:'phase', value:state}], channel); } catch (_) {}
-}
-async function start(port, updates) {
-  phase = 'connecting';
-  if (!await enabled()) { phase = 'setup'; respond(port, phase); return; }
-  const next = updates ? update() : Promise.resolve(null);
-  respond(port, 'restart');
+function listen() {
+  if (channel) return;
   try {
-    await pause(1100);
-    const inspector = await reopen();
-    const client = await attach(inspector);
-    session = client;
-    client.once('disconnect', () => {
-      if (session === client) { session = null; phase = 'idle'; }
-    });
-    await install(client, await next);
-    if (session === client) phase = 'ready';
-  } catch (_) {
-    phase = 'failed';
-    const old = session;
-    session = null;
-    if (old) old.close().catch(() => {});
-  }
+    var local = tizen.messageport.requestTrustedLocalMessagePort('MiruroService');
+    local.addMessagePortListener(incoming);
+    channel = local;
+  } catch (_) { /* AppControl can independently carry the request and reply. */ }
 }
-module.exports.onStart = function () {
-  if (tizen.application.getAppInfo().packageId !== PACKAGE) return;
-  channel = tizen.messageport.requestTrustedLocalMessagePort('MiruroService');
-  channel.addMessagePortListener((items, port) => {
-    if (!port || port.appId !== APP || !port.isTrusted) return;
-    const value = key => (items.find(x => x.key === key) || {}).value;
-    if (value('op') === 'start' && ['idle','setup','failed'].includes(phase)) {
-      start(port, value('updates') === 'yes').catch(() => { phase = 'failed'; });
-    } else respond(port, phase);
-  });
+function answer(request,id,state) {
+  try {
+    request.replyResult([new tizen.ApplicationControlData('id',[id]),
+      new tizen.ApplicationControlData('phase',[state])]);
+  } catch (_) { /* The original launcher may already have closed. */ }
+}
+module.exports.onStart = listen;
+module.exports.onRequest = function () {
+  listen();
+  try {
+    var request = tizen.application.getCurrentApplication().getRequestedAppControl();
+    if (!request || request.callerAppId !== APP || request.appControl.operation !== OPERATION) return;
+    var data = request.appControl.data;
+    var id = read(data,'id');
+    if (!/^[a-f0-9]{32}$/.test(id)) return;
+    var state = handle(id,read(data,'op'),read(data,'updates') === 'yes');
+    notify(id,state);
+    if (state === 'checking' && owner === id) waiting = {id:id,request:request};
+    else answer(request,id,state);
+  } catch (_) { /* Named trusted ports still work without AppControl replies. */ }
 };
 module.exports.onStop = function () {
-  if (session) session.close().catch(() => {});
-  session = null;
+  if (engine) engine.stop();
+  channel = challenge = owner = waiting = null;
   phase = 'idle';
 };

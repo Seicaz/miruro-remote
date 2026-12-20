@@ -12,7 +12,8 @@
       background:linear-gradient(90deg,#06101ff7,#071426b8 32%,transparent 75%),url(night.svg) center/cover}
     header{display:flex;align-items:center;font-size:5vw;font-weight:800;letter-spacing:-.26vw}
     header img{width:6vw;margin-right:1vw}b{color:#76f1cc;margin-left:.8vw}
-    #status{margin:1.8vw 0 0;max-width:43vw;color:#e1edf9;min-height:3em}
+    #status{margin:.65vw 0 1vw;max-width:45vw;color:#e1edf9;min-height:2.9em}
+    #stage{font-size:1.46vw;font-weight:700;letter-spacing:.05vw;color:#87f6d8;margin-top:1.55vw}
     #meter{background:#ffffff26;height:.25vw;width:23vw;overflow:hidden;border-radius:1vw}
     #meter:before{content:'';display:block;background:#76f1cc;width:35%;height:100%;animation:load 1.7s infinite ease-in-out}
     @keyframes load{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
@@ -23,6 +24,7 @@
 </head>
 <body><main id="miruro-shell">
   <header><img src="mark.svg" alt="">Miruro <b>TV</b></header>
+  <div id="stage">v1.0.1 / Startup</div>
   <p role="status" id="status">Starting your remote…</p>
   <div id="meter"></div>
   <button id="retry" hidden>Try again</button>
