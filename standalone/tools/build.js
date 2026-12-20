@@ -10,8 +10,8 @@ const version = require('../package.json').version;
 const read = file => fs.readFileSync(file,'utf8');
 const image = name => 'data:image/svg+xml;base64,' + fs.readFileSync('app/'+name+'.svg').toString('base64');
 const assets = {
-  remote: read('../miruro.js'), ui: read('web/home.js').trim(),
-  look: {css: read('web/home.css').replace('NIGHT_ART',image('night')), logo: image('mark')}
+  remote: read('../miruro.js'), ui: read('web/home.js').trim(), nav: read('web/navigation.js').trim(),
+  look: {version, css: read('web/home.css').replace('NIGHT_ART',image('night')), logo: image('mark')}
 };
 const dir='dist/widget';
 async function build() {

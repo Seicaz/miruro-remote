@@ -12,9 +12,11 @@ An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or 
 
 Keep the working TizenBrew module available until you verify the new app on your own firmware. This is a developer build. There is no Samsung Store release, TV certification or guaranteed performance gain.
 
-## Updating from 1.0.0
+## Updating from 1.0.0 or 1.0.1
 
 Install the new widget over the old one with the same signing certificate. Startup changes are part of the widget and require a local install. A remote script update cannot replace the launcher. The startup screen shows the installed version, current step and any error code. Use OK to retry after an error.
+
+Version 1.0.2 also checks that the remote is present after the site opens. The TV home screen should say **What’s on tonight?**. Press **OK** on **Browse Miruro** to highlight the first visible title in mint. Move with the arrows, then press **OK** again to open it. Press **Back** on the website to open the remote menu. If the site only scrolls, check which version appeared on the startup screen, whether the TV home screen appeared and whether Back opens the menu.
 
 | Code | Where startup stopped |
 | --- | --- |
@@ -43,7 +45,7 @@ The TV library holds up to 40 favorites and the most recent episode per series f
 ## How it works and updates
 
 - The widget packages a launcher and a small companion service inspired by the [TizenBrew developer-mode launch design](https://github.com/reisxd/TizenBrew). The launcher explicitly starts the service and requests a reply through [Samsung AppControl](https://developer.samsung.com/smarttv/develop/api-references/tizen-web-device-api-references/application-api.html). Independently, two [named trusted message ports](https://github.com/SamsungDForum/SampleWebApps-MessagePort) communicate using the same fixed app IDs. Either route can carry startup alone. The service requests a local developer launch only for this package, checks the window identity and attaches the remote. It has no listening server or arbitrary launch interface. Use Developer Mode on a trusted network.
-- The site can load resources from external media and image hosts. The adapter is restricted to HTTPS on miruro.cx, www.miruro.cx and the strm.cx player. No login credentials, signing keys or video sources are included.
+- The site can load resources from external media and image hosts. The companion checks for the controls when the website document is created and after navigation. A short set of startup retries covers missed page events. Position data for nearby controls is reused across quick arrow presses and discarded when the page scrolls, resizes or changes routes. The adapter is restricted to HTTPS on miruro.cx, www.miruro.cx and the strm.cx player. No login credentials, signing keys or video sources are included.
 - By default, startup checks this repository's main branch for a newer compatible **miruro.js** over HTTPS. This trusts changes to main. Remote code runs in the website frame, never in the companion service. A timeout, incompatible hooks or an unavailable update leaves the packaged remote in place. The check does not update the whole widget.
 - For changes to the TV launcher, companion, home screen or package, download and install a fresh signed build. The GitHub workflow builds a new unsigned artifact on changes to the TV project or the shared remote. Signing happens locally. Use the same author certificate for updates.
 
@@ -59,6 +61,6 @@ npm run build
 npm test
 ```
 
-The output is an unsigned **dist/MiruroTV-1.0.1.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with a generated local video and simulated Tizen startup. Actual installation, sleep behavior and playback on the live site require hardware testing.
+The output is an unsigned **dist/MiruroTV-1.0.2.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with a generated local video, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
 
 The companion bundles adbhost, chrome-remote-interface and ws. Their licenses are included in NOTICE.txt. This project is unofficial and unaffiliated with Miruro, Samsung or TizenBrew.

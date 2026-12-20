@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
+from catalog import test_catalog
 
 base = Path(__file__).resolve().parents[1]
 home = "https://www.miruro.cx/"
@@ -105,4 +106,5 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     frame.wait_for_function("document.querySelector('video').currentTime>=9.9")
     assert not errors, errors
     print("Passed navigation, search, favorite, embedded video, fullscreen, pause, seek, persistence, resume and origin checks.")
+    test_catalog(browser)
     browser.close()

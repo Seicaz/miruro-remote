@@ -8,7 +8,8 @@ const read = file => fs.readFileSync(file,'utf8');
 const {permitted,adapt,newer} = require('../service/integrate');
 const remote = read('../miruro.js');
 const ui=read('web/home.js').trim();
-const look={};
+const look={version:require('../package.json').version};
+const nav=read('web/navigation.js').trim();
 const APP='MiroTvJ7Q1.MiruroTV', HELPER='MiroTvJ7Q1.Companion';
 
 test('the packaged service can load with no source directory, network or Tizen runtime',()=>{
@@ -32,8 +33,8 @@ test('updates require a higher compatible release and all adapter hooks',()=>{
   assert.ok(!newer(remote,remote));
   assert.ok(!newer(remote.replace(current,[a+1,b,c].join('.')),remote));
   assert.throws(()=>newer('<html>',remote));
-  assert.throws(()=>adapt(next.replace('awake.frame(box,c);',''),{ui,look}),/hook changed/);
-  new Script(adapt(next,{ui,look}));
+  assert.throws(()=>adapt(next.replace('awake.frame(box,c);',''),{ui,look,nav}),/hook changed/);
+  new Script(adapt(next,{ui,look,nav}));
 });
 
 test('remote only runs on the two site origins and the embedded player',()=>{
@@ -51,7 +52,7 @@ test('the TV engine reopens only its own window and installs the player adapter'
     async send(name,params){sent.push(name);return {result:{value:true}}},async close(){}
   });
   const mocks={
-    'tv-assets':{ui,look,remote},'./integrate':require('../service/integrate'),
+    'tv-assets':{ui,look,nav,remote},'./integrate':require('../service/integrate'),'./controls':require('../service/controls'),
     os:{networkInterfaces(){return {}}},
     http:{get(url,cb){
       const res=Object.assign(new EventEmitter(),{statusCode:200,setEncoding(){}});
@@ -82,6 +83,6 @@ test('the TV engine reopens only its own window and installs the player adapter'
   await container.exports.start(false, phase=>replies.push(phase));
   assert.deepEqual(replies,['restart','attaching','installing','ready']);
   assert.deepEqual(commands,['shell:0 debug '+APP]);
-  assert.deepEqual(sent,['Runtime.evaluate','Page.addScriptToEvaluateOnNewDocument']);
+  assert.deepEqual(sent,['Runtime.evaluate','Page.enable','Page.addScriptToEvaluateOnNewDocument','Runtime.enable']);
   container.exports.stop();
 });

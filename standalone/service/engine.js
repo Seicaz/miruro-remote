@@ -7,7 +7,8 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const {URL} = require('url');
-const { adapt, newer, permitted } = require('./integrate');
+const { adapt, newer } = require('./integrate');
+const { install } = require('./controls');
 const assets = require('tv-assets');
 const LOCAL = '127.0.0.1';
 const pause = ms => new Promise(done => setTimeout(done, ms));
@@ -119,24 +120,6 @@ async function attach(port) {
   }
   throw new Error('Miruro TV window unavailable');
 }
-async function install(client, fresh) {
-  // Only locally packaged code can run at document creation. The page adapter
-  // itself checks the origin before registering any listeners.
-  if (!fresh) {
-    try {
-      await client.send('Page.addScriptToEvaluateOnNewDocument', {source: bundled});
-      return;
-    } catch (_) { /* Older engines use the same context events as TizenBrew. */ }
-  }
-  client.on('Runtime.executionContextCreated', ({context}) => {
-    if (!permitted(context.origin) || (context.auxData && context.auxData.isDefault === false)) return;
-    const run = expression => client.send('Runtime.evaluate', {contextId: context.id, expression});
-    run(fresh || bundled).then(reply => {
-      if (fresh && reply.exceptionDetails) return run(bundled);
-    }).catch(() => {}); // Page or frame already navigated.
-  });
-  await client.send('Runtime.enable');
-}
 // Load the engine only after an authenticated request from the TV launcher.
 // Keep the initial response independent of the website and the update server.
 async function start(updates, report) {
@@ -156,7 +139,7 @@ async function start(updates, report) {
     });
     step = 'controls';
     report('installing');
-    await install(client, await next);
+    await install(client, bundled, await next);
     if (session === client) report('ready');
   } catch (_) {
     stop();

@@ -62,7 +62,9 @@ function createHome({look,go,search,browse,say}) {
     last=location.href;lastAt=Date.now();completed=ending;wasPaused=paused;
   }
   const clock=t=>Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
+  let inertBody;
   function close(){
+    if(inertBody){inertBody.inert=false;inertBody=null}
     element?.remove();element=null;rows=[];x=y=0;
   }
   function select(row,col) {
@@ -79,22 +81,32 @@ function createHome({look,go,search,browse,say}) {
     else if(next.offsetLeft+next.offsetWidth>wrap.scrollLeft+wrap.clientWidth)
       wrap.scrollLeft=next.offsetLeft+next.offsetWidth-wrap.clientWidth;
   }
+  function restore(){
+    if(element&&!element.isConnected){
+      document.documentElement.append(element);
+      rows[y]?.[x]?.focus({preventScroll:true});
+    }
+  }
   function key(e) {
+    restore();
     if(!element)return false;
     const k=({13:'Enter',37:'ArrowLeft',38:'ArrowUp',39:'ArrowRight',40:'ArrowDown',
-      27:'Escape',8:'Escape',10009:'Escape'})[e.keyCode]||e.key;
+      27:'Escape',8:'Escape',10009:'Escape'})[e.keyCode||e.which]||(['OK','Select','NumpadEnter'].includes(e.key)?'Enter':e.key);
     if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape','Back','BrowserBack','GoBack'].includes(k))return false;
     e.stopImmediatePropagation();e.preventDefault();
     if(k.startsWith('Arrow')){
       if(k==='ArrowUp'||k==='ArrowDown')select(y+(k==='ArrowUp'?-1:1),x);
       else select(y,x+(k==='ArrowLeft'?-1:1));
     } else if(!e.repeat) {
-      if(k==='Enter')rows[y][x].click();else close();
+      if(k==='Enter')rows[y][x].click();else{close();browse()}
     }
     return true;
   }
   function show(){
     close();
+    if('inert' in document.body&&!document.body.inert){
+      inertBody=document.body;inertBody.inert=true;
+    }
     element=document.createElement('div');
     element.id='miruro-tv-home';
     element.style.cssText='all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important';
@@ -106,7 +118,7 @@ function createHome({look,go,search,browse,say}) {
       <header><img alt="" src="${look.logo}">Miruro <b>TV</b></header>
       <div id="hero"><h1>What’s on tonight?</h1><nav></nav></div>
       <section></section>
-      <footer><strong>↑ ↓ ← →</strong> Move <strong>OK</strong> Select <strong>Back</strong> Show website</footer>
+      <footer><strong>↑ ↓ ← →</strong> Move <strong>OK</strong> Select <strong>Back</strong> Show website <span style="margin-left:auto">v${look.version}</span></footer>
     </main>`;
     document.documentElement.append(element);
     function button(parent,handle){
@@ -145,5 +157,5 @@ function createHome({look,go,search,browse,say}) {
     addRail('Favorites',saved,false);
     select(0,0);
   }
-  return {favorite,toggle,progress,key,show};
+  return {favorite,toggle,progress,key,show,restore,open:()=>!!element};
 }
