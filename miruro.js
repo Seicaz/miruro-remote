@@ -1,4 +1,4 @@
-// Miruro Remote 0.1.16 • Unofficial, client-side controls.
+// Miruro Remote 0.1.17 • Unofficial, client-side controls.
 (() => {
   'use strict';
   const hosts = ['www.miruro.cx','miruro.cx'];
@@ -140,6 +140,38 @@
     (location.origin===strm?v.getRootNode():v.parentElement);
   const canPress=el=>el&&!el.disabled&&!el.closest('a[href],form,[inert],[aria-disabled="true"]')&&typeof el.click==='function';
   const settingsLabel=el=>(el.textContent.trim()||el.getAttribute('aria-label')||el.title||'').replace(/\s+/g,' ').trim();
+  // strm.cx uses Vidstack. Its live list belongs to the media-player that
+  // owns this video. Auto can be on with a rendition already selected.
+  function vidstackOptions(v){
+    try{
+      const player=v.closest('media-player');
+      if(!player||player.querySelector('video')!==v)return;
+      const list=player.qualities;
+      if(!list||list.readonly||typeof list.auto!=='boolean'||typeof list.toArray!=='function')return;
+      const choices=list.toArray().filter(q=>validHeight(q.height)).map(q=>({
+        height:q.height,bitrate:q.bitrate,selected:!list.auto&&q.selected,
+        choose:()=>{q.selected=true}
+      }));
+      if(!choices.length)return;
+      if(typeof list.autoSelect==='function')
+        choices.push({height:0,selected:list.auto,choose:()=>list.autoSelect()});
+      return choices;
+    }catch{/* A custom element can still be initializing. */}
+  }
+  // Vidstack menu triggers and radios listen for a press, not a click.
+  // Prefer the public menu methods. Keep fallback presses on that one
+  // control, without a keyboard event that could reach the TV shortcuts.
+  function pressSetting(el,open=true){
+    if(!el?.isConnected||!canPress(el))return;
+    if(el.matches('media-menu-button,media-radio')){
+      if(el.matches('media-menu-button')){
+        if((el.getAttribute('aria-expanded')==='true')===open)return;
+        const menu=el.closest('media-menu'),method=open?'open':'close';
+        if(typeof menu?.[method]==='function'){menu[method]();return}
+      }
+      el.dispatchEvent(new PointerEvent('pointerup',{button:0,cancelable:true}));
+    }else el.click();
+  }
   // A quality row may have separate spans for the label, HD badge and
   // bitrate. textContent can concatenate them into "1080pHD5.29 Mbps".
   function qualityRow(el,strict){
@@ -153,7 +185,7 @@
     const selected=el.matches('[aria-checked="true"],[aria-selected="true"],[data-checked]:not([data-checked="false"]),[data-state="checked"],.vjs-selected,.jw-settings-item-active,.art-current')||
       /[✓✔]/.test(label)||!!el.querySelector('.lucide-check,[data-icon="check"],[aria-label="Selected" i]');
     const bitrate=rate?Number(rate[1].replace(',','.'))*(rate[2].toLowerCase()==='m'?1e6:1e3):0;
-    return {height,bitrate,selected,manual:true,choose:()=>{if(el.isConnected&&canPress(el))el.click()}};
+    return {height,bitrate,selected,manual:true,choose:()=>pressSetting(el)};
   }
   const controlRow='button,[role="menuitemradio"],[role="radio"],[role="menuitem"],[role="option"],[role="button"]';
   const menuItems=controlRow+',li,div,span,label';
@@ -172,14 +204,16 @@
           el.getAttribute('data-tooltip-content'),el.textContent].some(t=>settings.test(t?.trim()||'')))return el;
     }
   }
-  const qualitySummary=/^quality\s*(?:auto(?:matic)?(?:\s*\(?\d{3,4}p\)?)?|\d{3,4}p(?:\s*(?:SD|HD|FHD|UHD))?)?$/i;
+  const qualitySummary=/^quality\s*(?:auto(?:matic)?\s*)?(?:\(?\d{3,4}p(?:\s*(?:SD|HD|FHD|UHD))?\)?)?$/i;
   function findQuality(scope){
+    const trigger=scope.querySelector('.vds-quality-menu > media-menu-button');
+    if(trigger&&available(trigger))return trigger;
     return Array.from(scope.querySelectorAll(menuItems)).find(el=>
       qualitySummary.test(settingsLabel(el))&&
       available(el)&&rowCandidate(el)&&!el.querySelector('video'));
   }
   function hdControl(scope){
-    for(const label of scope.querySelectorAll(menuItems+',[role="switch"],input[type="checkbox"]')){
+    for(const label of scope.querySelectorAll(menuItems+',[role="switch"],[role="menuitemcheckbox"],input[type="checkbox"]')){
       if(!/^always\s*hd$/i.test(settingsLabel(label))||!available(label))continue;
       let row=label;
       // The label and the actual toggle may be siblings. Never operate a
@@ -194,6 +228,13 @@
     }
   }
   function qualityPanel(scope,opened=false){
+    // A portal can contain other radio groups (speed, captions, renderer).
+    for(const group of scope.querySelectorAll('media-quality-radio-group')){
+      const options=Array.from(group.querySelectorAll('media-radio')).filter(available)
+        .map(el=>qualityRow(el,true)).filter(Boolean);
+      if(options.some(c=>c.height>0))
+        return {options,hd:hdControl(group.closest('media-menu-items')||scope)};
+    }
     const hd=hdControl(scope);
     if(!hd&&!opened)return;
     const rows=[];
@@ -300,7 +341,7 @@
   // player panels on the TV without pressing the gear more than once.
   const settleMenu=()=>new Promise(resolve=>setTimeout(resolve,120));
   async function waitMenu(live,read){
-    for(let i=0;i<12&&live();i++){
+    for(let i=0;i<18&&live();i++){
       const item=read();
       if(item)return item;
       await settleMenu();
@@ -335,37 +376,66 @@
   }
   async function inspectSettings(v,s,action){
     const upscale=action==='enable'||action==='disable',want=action==='enable';
-    // Some embedded players render the gear menu beside the video wrapper.
-    const scope=location.origin===strm?v.getRootNode():settingsScope(v);
+    // Vidstack moves the active settings menu out of the video wrapper.
+    // Resolve only this gear's portal, including when playing inline.
+    const player=v.closest('media-player');
+    let scope=player||(location.origin===strm?v.getRootNode():settingsScope(v));
     if(!scope||s.busy||!v.readyState)return;
     const live=()=>v.isConnected&&resolutionState.get(v)===s&&!v.ownerDocument.hidden;
-    let gear=null,opened=false;
+    const usableToggle=el=>canPress(el)&&(!player||available(el));
+    let gear=null,opened=false,submenu=null,backedOut=false;
     s.busy=true;
     s.info.checking=true;
+    if(action==='inspect')s.info.menu=s.menu='';
+    delete s.info.issue;
     try{
       const read=()=>{
+        if(gear?.matches('media-menu-button')){
+          if(gear.getAttribute('aria-expanded')!=='true')return;
+          const id=gear.getAttribute('aria-controls');
+          const portal=gear.closest('media-menu')?.contentElement||
+            (id&&gear.getRootNode().getElementById(id));
+          if(!portal?.matches?.('media-menu-items')||portal.getAttribute('aria-hidden')==='true')return;
+          scope=portal;
+          // Closing only the gear can leave a previous submenu expanded.
+          // Return to its parent once so the requested row is accessible.
+          const active=scope.querySelector('media-menu-button[data-submenu][aria-expanded="true"]');
+          const wanted=upscale?'.strmcx-anime4k-menu':'.vds-quality-menu';
+          if(active&&!active.closest(wanted)&&!backedOut){
+            backedOut=true;
+            pressSetting(active,false);
+            return;
+          }
+        }
         if(upscale){
           const c=animeControls(scope);
-          return (c.toggle||c.entry?.getClientRects().length)?c:null;
+          return usableToggle(c.toggle)||available(c.entry)?c:null;
         }
         const panel=qualityPanel(scope);
         if(panel)return {panel};
         const row=findQuality(scope);
         if(row)return {row};
       };
+      gear=player?.querySelector('media-menu-button[aria-label="Settings" i]');
       let menu=read();
       if(!menu){
-        gear=findGear(scope);
-        if(!gear){if(!upscale)s.info.issue='gear';return}
-        gear.click();opened=true;
+        gear=gear||findGear(scope);
+        if(!canPress(gear)){s.info.issue='gear';return}
+        if(gear.getAttribute('aria-expanded')!=='true'){
+          pressSetting(gear);opened=true;
+        }
         menu=await waitMenu(live,read);
         if(!live())return;
+        if(!menu&&gear.getAttribute('aria-expanded')==='false'){s.info.issue='shut';return}
       }
       if(!upscale){
         if(!menu){s.info.issue='quality';return}
+        const anime=animeControls(scope);
+        if(anime.on!=null)s.info.up=s.up=anime.on?'On'+(anime.engine?' · '+anime.engine:''):'Off';
         let panel=menu.panel;
         if(!panel){
-          menu.row.click();
+          submenu=menu.row;
+          pressSetting(submenu);
           panel=await waitMenu(live,()=>qualityPanel(scope,true));
         }
         if(!live())return;
@@ -375,18 +445,27 @@
         if(!live())return;
         panel=qualityPanel(scope,true);
         if(!panel){s.info.issue='changed';return}
+        if(action==='inspect'){
+          s.info.menu=s.menu=panel.options.map(c=>c.height?c.height+'p':'Auto').join(' / ');
+          if(panel.hd)s.info.hd=s.hd=panel.hd.on==null?'State unknown':panel.hd.on?'On':'Off';
+          if(!s.info.top)selectResolution(v,s,panel.options,'inspect');
+          return;
+        }
         await chooseFromPanel(v,s,scope,live,panel);
         return;
       }
       let controls=menu||animeControls(scope);
-      if(!controls.toggle&&canPress(controls.entry)&&controls.on!==want&&controls.entry.getClientRects().length){
-        controls.entry.click();
-        await settleMenu();
+      if(!usableToggle(controls.toggle)&&controls.on!==want&&available(controls.entry)){
+        submenu=controls.entry;
+        pressSetting(submenu);
+        const sub=await waitMenu(live,()=>{
+          const current=animeControls(scope);
+          if(usableToggle(current.toggle))return current;
+        });
         if(!live())return;
-        const sub=animeControls(scope);
-        controls={...sub,on:sub.on??controls.on,engine:sub.engine||controls.engine};
+        if(sub)controls={...sub,on:sub.on??controls.on,engine:sub.engine||controls.engine};
       }
-      if(controls.on!=null&&controls.on!==want&&canPress(controls.toggle)){
+      if(controls.on!=null&&controls.on!==want&&usableToggle(controls.toggle)){
         controls.toggle.click();
         await settleMenu();
         if(!live())return;
@@ -397,10 +476,13 @@
       s.info.up=s.up;
     }catch{s.info.issue='changed'}
     finally{
+      if(live()&&submenu?.matches('media-menu-button[aria-expanded="true"]')){
+        try{pressSetting(submenu,false)}catch{}
+      }
       if(opened&&live()&&gear.isConnected&&gear.getAttribute('aria-expanded')!=='false'&&gear.getAttribute('data-state')!=='closed'&&
           (gear.getAttribute('aria-expanded')==='true'||gear.getAttribute('data-state')==='open'||
            scope.querySelector('[role="menu"],[class*="settings-menu"]')?.getClientRects().length)){
-        try{gear.click()}catch{}
+        try{pressSetting(gear,false)}catch{}
       }
       s.info.checking=false;
       s.busy=false;
@@ -418,14 +500,18 @@
     if(!inspect&&now<s.next)return s.info;
     s.next=now+(now-s.started<15000?1500:12000);
     try{
-      const options=qualityOptions(v);
+      const vidstack=vidstackOptions(v);
+      const options=vidstack||qualityOptions(v);
       const trigger=!inspect?'playback':action===mode?'manual':'inspect';
       if(options.length||(!s.info?.top&&!s.info?.issue))selectResolution(v,s,options,trigger);
       if(inspect){
         const scope=settingsScope(v);
         const controls=scope&&animeControls(scope);
         if(controls?.on!=null)s.info.up=s.up=controls.on?'On'+(controls.engine?' · '+controls.engine:''):'Off';
-        if(action==='enable'||action==='disable'||(action===mode&&!s.info.top))
+        // On strm.cx a user-initiated choice also updates Always HD.
+        // Automatic selection never opens a menu or clicks a control.
+        if(action==='enable'||action==='disable'||action==='inspect'||
+           (action===mode&&(!s.info.top||(vidstack&&location.origin===strm))))
           inspectSettings(v,s,action).catch(()=>{});
       }
       return s.info;
@@ -443,7 +529,8 @@
     const selected=options.find(c=>c.selected)?.height??-1;
     const target=mode==='highest'?highest:auto;
     if(s.top!==top){s.top=top;s.tries=0}
-    const info=s.info={top,selected,auto:!!auto,manual:!!target?.manual,requested:s.tries>0,up:s.up,hd:s.hd,bitrate:highest?.bitrate};
+    const info=s.info={top,selected,auto:!!auto,manual:!!target?.manual,requested:s.tries>0,
+      up:s.up,hd:s.hd,menu:s.menu,bitrate:highest?.bitrate,issue:s.info?.issue};
     if(!target||target.selected||!top||!v.readyState)return info;
     if(trigger==='inspect'||(trigger!=='manual'&&(target.manual||v.paused||!v.played.length)))return info;
     if(mode==='highest'&&v.videoHeight>top)return info;
@@ -1199,12 +1286,12 @@
       const playing=validHeight(height)?'Playing '+height+'p':'Waiting for video';
       if(!info)return playing+'\nChecking the player…';
       const hd=info.hd?'\nAlways HD • '+ccText(info.hd):'';
-      const up=hd+'\nAnime4K • '+(ccText(info.up)||'Switch not detected');
+      const up=(info.menu?'\nPlayer menu • '+ccText(info.menu):'')+hd+'\nAnime4K • '+(ccText(info.up)||'Switch not detected');
       if(info.checking)return playing+'\nChecking player settings…';
-      const issue={gear:'Settings button not found.',quality:'Settings opened. Quality menu not found.',
-        rows:'Quality opened. No resolution rows detected.',changed:'The player changed. Try again.',
+      const issue={gear:'Settings button not found.',shut:'The player settings stayed closed.',
+        quality:'Quality menu not found.',rows:'No resolution rows detected.',changed:'The player changed. Try again.',
         closed:'The player closed settings. Check the playing resolution.'}[info.issue];
-      if(issue)return playing+'\n'+issue+up;
+      if(issue&&!validHeight(info.top))return playing+'\n'+issue+up;
       if(info.failed)return playing+'\nCould not change quality on this player.'+up;
       if(!validHeight(info.top))return playing+'\nNo quality selector detected. Select Highest available to check settings.'+up;
       const target=videoMode==='highest'?info.top:0;
@@ -1214,10 +1301,10 @@
         !target&&!info.auto?'Auto is unavailable here. The player keeps its current setting.':
         info.requested?'Requested '+label:info.manual?'Press OK on '+(target?'Highest available':'Auto')+' to apply':'Waiting for playback';
       const rate=Number.isFinite(info.bitrate)&&info.bitrate>0?' • '+(info.bitrate/1e6).toFixed(2)+' Mbps':'';
-      return playing+'  •  Highest offered '+info.top+'p'+rate+'\n'+result+up;
+      return playing+'  •  Highest offered '+info.top+'p'+rate+'\n'+result+(issue?'\n'+issue:'')+up;
     }
     function videoQuality(mode){
-      const apply=['highest','auto','enable','disable'].includes(mode)?mode:'';
+      const apply=['highest','auto','enable','disable','inspect'].includes(mode)?mode:'';
       if(mode==='highest'||mode==='auto'){
         videoMode=mode;
         try{localStorage.setItem(videoKey,mode)}catch{}
@@ -1232,11 +1319,13 @@
         ['Auto'+(videoMode==='auto'?'  ✓':''),()=>videoQuality('auto')],
         ['Enable Anime4K Upscale',()=>videoQuality('enable')],
         ['Disable Anime4K Upscale',()=>videoQuality('disable')],
-        ['Check again',()=>videoQuality('retry')],['Back to menu',openMenu]
+        ['Check again',()=>videoQuality('retry')],['Inspect player menu',()=>videoQuality('inspect')],
+        ['Back to menu',openMenu]
       ],status,'video-quality');
       if(mode==='enable')select(2);
       else if(mode==='disable')select(3);
       else if(mode==='auto')select(1);
+      else if(mode==='inspect')select(5);
       if(!v&&qualityTarget)ping(box,activeBox===box,apply);
     }
     const ccDirect=captionController(root),ccKey='miruroRemote.captions.v1';
@@ -1930,7 +2019,7 @@
       if(location.pathname==='/'&&!diagnosticBox)info+='\n'+startupTimes();
       if(s.options.length)rows.push(['Choose player',picker]);
       rows.push(['Return to page',()=>{}],['Check again',status],['Reload page',()=>location.reload()],['Back to menu',openMenu]);
-      panel('Playback check  /  v0.1.16',rows,info,'status');
+      panel('Playback check  /  v0.1.17',rows,info,'status');
       if(diagnosticBox)ping(diagnosticBox);
     }
     function openMenu(){
@@ -1950,7 +2039,7 @@
       rows.push(['Recently opened',recent],['Trending',()=>go('/trending')],['Miruro home',()=>go('/')],['Previous page',()=>history.back()],['Playback check',status],['Use site controls',()=>{
         enabled=false;window.open=original;point(null);say('Site controls active. Press Back to restore Remote.',4000);
       }]);
-      panel('miruro.cx   /   v0.1.16',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
+      panel('miruro.cx   /   v0.1.17',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
     }
     showRemote=()=>{
       if(!host.isConnected) document.documentElement.append(host);
@@ -2067,7 +2156,7 @@
     if(pending)requestMenu();
     else {
       reveal();
-      say('Miruro Remote 0.1.16     •     Esc or Back for menu',4200);
+      say('Miruro Remote 0.1.17     •     Esc or Back for menu',4200);
     }
   }
   // At interactive the DOM exists, even if the site's deferred scripts

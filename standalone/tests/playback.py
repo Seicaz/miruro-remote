@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright
 from catalog import test_catalog
 from captions import test_captions
 from quality import test_quality
+from vidstack import test_vidstack
 
 base = Path(__file__).resolve().parents[1]
 home = "https://www.miruro.cx/"
@@ -130,4 +131,5 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=color=teal:size=854x480:rate=5",
                     "-t", "12", "-c:v", "libvpx", "-deadline", "realtime", "-b:v", "60k", str(sd)],check=True)
     test_quality(browser, video, hd.read_bytes(), sd.read_bytes())
+    test_vidstack(browser, sd.read_bytes(), hd.read_bytes())
     browser.close()

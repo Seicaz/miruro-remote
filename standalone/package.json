@@ -1,6 +1,6 @@
 {
   "name": "miruro-tv-build",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "private": true,
   "scripts": {
     "build": "node tools/build.js",
@@ -11,6 +11,7 @@
     "chrome-remote-interface": "0.34.0"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "vidstack": "1.15.7"
   }
 }

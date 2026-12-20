@@ -12,9 +12,9 @@ An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or 
 
 Keep the working TizenBrew module available until you verify the new app on your own firmware. This is a developer build. There is no Samsung Store release, TV certification or guaranteed performance gain.
 
-## Episode playback in Remote 0.1.16
+## Episode playback in Remote 0.1.17
 
-Fully exit and reopen Miruro TV with automatic updates on. On widgets 1.0.2 through 1.0.8, press **Back** on Miruro and look for **Remote v0.1.16**. Widget 1.0.9 bundles the same controls if the update check fails.
+Fully exit and reopen Miruro TV with automatic updates on. On widgets 1.0.2 through 1.0.9, press **Back** on Miruro and look for **Remote v0.1.17**. Widget 1.0.10 bundles the same controls if the update check fails.
 
 The remote opens episode links directly and leaves the player's settings menu alone during startup. It blocks pop-ups and external links and limits the embedded strm.cx player's ability to navigate the TV window. The browser may restart the frame load once to apply those limits. These controls cannot remove ads included in a video stream.
 
@@ -22,12 +22,12 @@ The remote opens episode links directly and leaves the player's settings menu al
 
 Start an episode and open **Back → Video quality**.
 
-- **Highest available** is the default preference. The remote automatically requests the highest resolution when the playing video exposes a compatible player API.
-- For a player with a gear menu, highlight **Highest available** and press **OK**, even if it already has a checkmark. The remote looks for the Quality submenu, enables **Always HD** if it can confirm the switch is off, and requests the highest listed resolution. It recognizes rows such as **1080p HD 5.29 Mbps**. The player decides whether to remember Always HD across episodes.
+- **Highest available** is the default preference. On Vidstack, the remote uses the playing video's list of renditions to select the highest resolution as playback starts. If several entries share a height, it prefers the highest bitrate. This works without opening the gear or pressing any buttons on startup.
+- If the picture stays at 480p, highlight **Highest available** and press **OK**, even if it already has a checkmark. On the strm.cx player this also checks the Quality submenu, enables **Always HD** when the switch is confirmed off, and can select a resolution through the menu if the direct controls are unavailable. The player decides whether to remember Always HD across episodes.
 - **Auto** lets the player adapt where available. On the same gear menu it also disables a confirmed Always HD switch when an Auto option exists. A switch with an unreadable state is left alone.
 - The checkmark indicates your preference. **Playing** shows the decoded video resolution. **Highest offered** and its bitrate describe the menu option. Play for a few seconds to let buffered video finish. If the resolution stays low, check the status for a missing button, menu or list.
 - **Enable Anime4K Upscale** and **Disable Anime4K Upscale** operate the player's own switch on request. The player controls the renderer. The remote leaves that setting alone on new episodes. If playback stutters, try disabling upscaling.
-- **Check again** reads the player status without pressing any settings controls. A fixed source, a different player layout or an unsupported TV can leave either control unavailable.
+- **Check again** reads status without opening settings. **Inspect player menu** opens the player's settings to read its list of resolutions and any available switch states without changing the selection. Look for a line such as **Player menu • Auto / 1080p / 480p**. Each server and episode can offer different resolutions. Upscaling does not change the source resolution.
 
 ## Subtitles
 
@@ -88,6 +88,8 @@ npm run build
 npm test
 ```
 
-The output is an unsigned **dist/MiruroTV-1.0.9.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated 180p, 480p and 1080p videos, simulated resolution lists, Always HD and Anime4K controls and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
+The output is an unsigned **dist/MiruroTV-1.0.10.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation.
+
+CI exercises the Vidstack web components with generated 480p and 1080p clips. The Always HD and Anime4K switches are test controls modeled on the site. The widget does not bundle Vidstack. Other checks cover WebVTT captions in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
 
 The companion bundles adbhost, chrome-remote-interface and ws. Their licenses are included in NOTICE.txt. This project is unofficial and unaffiliated with Miruro, Samsung or TizenBrew.
