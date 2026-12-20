@@ -19,6 +19,19 @@ import '/player.js';
 const p=window.player=document.querySelector('media-player');
 window.opens=0;
 window.changes=[];
+window.hdPolls=0;
+window.addEventListener('message',event=>{
+    if(event.data?.type==='poll'&&p.querySelector('video')?.videoHeight===1080)hdPolls++;
+});
+window.variant='default';
+window.up=variant==='on';
+// An unrelated switch outside the player should never be used.
+const decoy=document.createElement('button');
+decoy.setAttribute('role','switch');
+decoy.setAttribute('aria-label','Enable Anime4K Upscale');
+decoy.setAttribute('aria-checked','false');
+decoy.onclick=()=>{throw Error('Clicked outside the player')};
+document.body.append(decoy);
 p.src=[{src:'/sd.webm',type:'video/webm',width:854,height:480,bitrate:1840000},
        {src:'/hd.webm',type:'video/webm',width:1920,height:1080,bitrate:5290000}];
 // The two site-specific switches are fixtures. The media player, menus,
@@ -38,7 +51,12 @@ function addUpscale(settings){
         menu.querySelector('.vds-menu-item-hint').textContent=window.up?'On · WebGL':'Off';
     }
     paint();
-    box.onclick=()=>{window.up=!window.up;toggles.push(up);paint()};
+    if(variant==='disabled')box.setAttribute('aria-disabled','true');
+    box.onclick=()=>{
+        if(variant!=='rejected')window.up=!window.up;
+        toggles.push(up);
+        paint();
+    };
     settings.prepend(menu);
 }
 new MutationObserver(records=>{
@@ -46,7 +64,7 @@ new MutationObserver(records=>{
         if(r.attributeName==='aria-expanded' && r.target.matches('media-menu-button[aria-label="Settings"][aria-expanded="true"]'))opens++;
     }
     const settings=document.querySelector('media-menu-items.vds-settings-menu-items');
-    if(settings&&!settings.querySelector('.strmcx-anime4k-menu'))addUpscale(settings);
+    if(variant!=='missing'&&settings&&!settings.querySelector('.strmcx-anime4k-menu'))addUpscale(settings);
     const group=document.querySelector('media-quality-radio-group');
     if(!group || group.parentElement.querySelector('[data-strmcx-quality-fix]'))return;
     const item=document.createElement('div');
@@ -67,6 +85,8 @@ def test_vidstack(browser, sd, high):
         input=b"import 'vidstack/player'; import 'vidstack/player/ui'; import 'vidstack/player/layouts/default';")
     css = BASE/'node_modules/vidstack/player/styles/default'
 
+    variant = 'default'
+
     def serve(route):
         url = urlsplit(route.request.url)
         if url.hostname == 'www.miruro.cx':
@@ -74,7 +94,7 @@ def test_vidstack(browser, sd, high):
         if url.hostname != 'strm.cx':
             return route.abort()
         if url.path == '/':
-            return route.fulfill(body=HTML, content_type='text/html')
+            return route.fulfill(body=HTML.replace("window.variant='default'",f"window.variant='{variant}'"), content_type='text/html')
         if url.path == '/player.js':
             return route.fulfill(body=bundle, content_type='text/javascript')
         if url.path in ('/theme.css', '/video.css'):
@@ -94,7 +114,9 @@ def test_vidstack(browser, sd, high):
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.add_init_script(path=BASE/'dist/remote-test.js')
 
-    def load():
+    def load(case='default'):
+        nonlocal variant
+        variant = case
         page.goto(URL)
         page.frame_locator('iframe').locator('video').wait_for()
         view = page.frame(url=FRAME)
@@ -111,9 +133,12 @@ def test_vidstack(browser, sd, high):
     closed = 'player.querySelector(\'media-menu-button[aria-label="Settings"]\')?.getAttribute("aria-expanded")==="false"'
     view = load()
     view.wait_for_function(hd)
-    assert view.evaluate('[opens, changes]') == [0, []]
+    view.wait_for_function('window.up===true')
+    assert view.evaluate('[opens, changes, toggles]') == [0, [], [True]]
+    assert page.url == URL and view.url == FRAME and len(page.context.pages) == 1
     ui = menu()
     ui.get_by_text('Playing 1080p • Highest offered 1080p • 5.29 Mbps', exact=False).wait_for()
+    ui.get_by_text('Anime4K • On · WebGL',exact=False).wait_for()
     ui.get_by_text('Inspect player menu', exact=True).click()
     ui.get_by_text('Player menu • Auto / 1080p / 480p', exact=False).wait_for()
     assert view.evaluate('[opens, changes]') == [1, []]
@@ -124,18 +149,21 @@ def test_vidstack(browser, sd, high):
     view.wait_for_function(auto)
     ui.get_by_text('Always HD • Off',exact=False).wait_for()
     assert view.evaluate('changes') == [True, False]
-    assert view.evaluate('toggles') == []
+    assert view.evaluate('toggles') == [True]
     for action, state in [('Enable','On'), ('Enable','On'), ('Disable','Off')]:
         previous = view.evaluate('opens')
         ui.get_by_role('button',name=action+' Anime4K Upscale').click()
         view.wait_for_function('opens>'+str(previous)+' && '+closed)
         ui.get_by_text('Anime4K • '+state,exact=False).wait_for()
     assert view.evaluate('toggles') == [True, False]
+    ui.get_by_text('Auto-enable Anime4K • Off',exact=False).wait_for()
 
     # Simulate an installation without the public list on the element.
     # Vidstack must handle the remote press in the separate menu portal.
     view = load()
     view.wait_for_function(auto)
+    view.wait_for_function('player.querySelector("video").currentTime>3')
+    assert view.evaluate('[opens,toggles]') == [0, []]
     view.evaluate("""() => {
         window.list=player.qualities;
         Object.defineProperty(player,'qualities',{value:undefined});
@@ -146,5 +174,24 @@ def test_vidstack(browser, sd, high):
     ui.get_by_text('Playing 1080p • Highest offered 1080p',exact=False).wait_for()
     assert view.evaluate('[opens, changes]') == [1, [True]]
     assert view.evaluate(closed) and not errors, errors
+    ui.get_by_role('button',name='Enable Anime4K Upscale').click()
+    view.wait_for_function('window.up===true')
+    ui.get_by_text('Auto-enable Anime4K • On',exact=False).wait_for()
+    for case in ('missing','on','disabled','rejected'):
+        view = load(case)
+        view.wait_for_function(hd)
+        # Give the normal playback polls time to run without opening settings.
+        view.wait_for_function('hdPolls>=2')
+        if case == 'rejected':
+            view.wait_for_function('toggles.length===1')
+            view.wait_for_function('hdPolls>=3')
+        assert view.evaluate('[opens,changes,toggles]') == [0, [], [False] if case=='rejected' else []], case
+        assert view.evaluate(hd) and page.url == URL and view.url == FRAME
+    # A new episode can reuse the player and the same media element.
+    view.evaluate("window.variant='default'")
+    page.evaluate("history.pushState({}, '', '?ep=2&audio=sub')")
+    view.wait_for_function('window.up===true')
+    assert view.evaluate('[opens,changes,toggles]') == [0, [], [False,True]]
+    assert not errors, errors
     page.close()
-    print('Passed Vidstack automatic HD, read-only inspection, Always HD, Auto and portaled radio selection.')
+    print('Passed Vidstack automatic HD, Anime4K, missing/disabled switches, opt-out, inspection and menu selection.')

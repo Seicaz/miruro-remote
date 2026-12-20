@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
-        id="https://github.com/Seicaz/miruro-remote/tv" version="1.0.10" viewmodes="maximized">
+        id="https://github.com/Seicaz/miruro-remote/tv" version="1.0.11" viewmodes="maximized">
   <tizen:application id="MiroTvJ7Q1.MiruroTV" package="MiroTvJ7Q1" required_version="7.0"/>
   <name>Miruro TV</name>
   <description>Unofficial TV remote and library for Miruro.</description>

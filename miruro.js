@@ -1,4 +1,4 @@
-// Miruro Remote 0.1.17 • Unofficial, client-side controls.
+// Miruro Remote 0.1.18 • Unofficial, client-side controls.
 (() => {
   'use strict';
   const hosts = ['www.miruro.cx','miruro.cx'];
@@ -337,6 +337,35 @@
     if(toggle)on=switchState(toggle)??on;
     return {toggle,entry,on,engine};
   }
+  // The strm.cx switch stays mounted in Vidstack's separate settings
+  // panel. Never search the page for a gear or open one during playback.
+  const upscaleAttempts=new WeakMap();
+  let episodeId=0;
+  function syncUpscale(v,s,automatic){
+    const player=settingsScope(v);
+    if(!player?.matches?.('media-player,[data-media-player],.vds-player,.plyr,.video-js,.jwplayer,.artplayer-app,.shaka-video-container')||
+       player.querySelector('video')!==v)return;
+    const gear=player.querySelector('media-menu-button[aria-label="Settings" i]');
+    const portal=gear?.closest('media-menu')?.contentElement;
+    const scope=portal?.isConnected?portal:player;
+    const switches=scope.querySelectorAll(':is([aria-label="Enable Anime4K Upscale" i],[aria-label="Anime4K Upscale" i]):is([role="menuitemcheckbox"],[role="switch"],input[type="checkbox"])');
+    if(switches.length!==1)return;
+    const box=switches[0],on=switchState(box);
+    if(on==null||!box.isConnected||box.closest('a,form,[contenteditable=true]'))return;
+    // Changing resolution can replace currentSrc. Wait for that change
+    // and never retry a rejected effect on the same video and episode.
+    if(automatic&&v.currentSrc&&!v.paused&&!v.seeking&&v.readyState>=2&&v.played.length&&
+       !v.ownerDocument.hidden&&v.currentTime>=1&&upscaleAttempts.get(v)!==episodeId&&
+       (!s.tries||performance.now()-s.last>=1200)&&
+       (!gear||gear.getAttribute('aria-expanded')==='false'&&canPress(gear))&&canPress(box)&&
+       !box.closest('[disabled],[data-disabled]:not([data-disabled="false"])')){
+      upscaleAttempts.set(v,episodeId);
+      if(!on)box.click();
+    }
+    if(!box.isConnected)return;
+    const engine=box.closest('.strmcx-anime4k-menu')?.querySelector('.vds-menu-item-hint')?.textContent.trim().match(/\b(WebGPU|WebGL2?)\b/i);
+    s.info.up=s.up=switchState(box)===true?'On'+(engine?' · '+engine[1]:''):'Off';
+  }
   // Only an explicit menu command may click settings. Wait for delayed
   // player panels on the TV without pressing the gear more than once.
   const settleMenu=()=>new Promise(resolve=>setTimeout(resolve,120));
@@ -466,6 +495,7 @@
         if(sub)controls={...sub,on:sub.on??controls.on,engine:sub.engine||controls.engine};
       }
       if(controls.on!=null&&controls.on!==want&&usableToggle(controls.toggle)){
+        upscaleAttempts.set(v,episodeId);
         controls.toggle.click();
         await settleMenu();
         if(!live())return;
@@ -488,7 +518,7 @@
       s.busy=false;
     }
   }
-  function tuneVideo(v,mode,inspect=false,action=''){
+  function tuneVideo(v,mode,inspect=false,action='',autoUpscale=false){
     if(!v||!v.isConnected||v.error||v.ended||!['highest','auto'].includes(mode))return null;
     const now=performance.now();
     let s=resolutionState.get(v);
@@ -504,12 +534,14 @@
       const options=vidstack||qualityOptions(v);
       const trigger=!inspect?'playback':action===mode?'manual':'inspect';
       if(options.length||(!s.info?.top&&!s.info?.issue))selectResolution(v,s,options,trigger);
+      // Keep upscaling failures independent of the selected source quality.
+      try{syncUpscale(v,s,autoUpscale&&!inspect)}catch{}
       if(inspect){
         const scope=settingsScope(v);
         const controls=scope&&animeControls(scope);
         if(controls?.on!=null)s.info.up=s.up=controls.on?'On'+(controls.engine?' · '+controls.engine:''):'Off';
         // On strm.cx a user-initiated choice also updates Always HD.
-        // Automatic selection never opens a menu or clicks a control.
+        // Only explicit menu commands may open player settings.
         if(action==='enable'||action==='disable'||action==='inspect'||
            (action===mode&&(!s.info.top||(vidstack&&location.origin===strm))))
           inspectSettings(v,s,action).catch(()=>{});
@@ -959,9 +991,10 @@
       const m=e.data;
       if(m.type==='poll'){
         peer=e.origin;expanded=m.expanded===true;diagnosing=m.diagnosing===true;
+        if(Number.isSafeInteger(m.episodeId))episodeId=m.episodeId;
         const v=media();
         try{cc.sync(v,m.captions||'player')}catch{}
-        const resolution=tuneVideo(v,m.videoMode,m.checkQuality===true,m.applyQuality);
+        const resolution=tuneVideo(v,m.videoMode,m.checkQuality===true,m.applyQuality,m.autoUpscale===true);
         report('poll','',v,resolution);return;
       }
       if(m.type==='captions'&&peer===e.origin&&Number.isSafeInteger(m.id)&&m.request){
@@ -1248,7 +1281,7 @@
         if(v?.tagName!=='VIDEO')return;
         if(allowed()&&(v===activeVideo||(!activeVideo&&v.readyState>=1))){
           try{ccDirect.sync(v,episodeCC())}catch{}
-          if(enabled&&eligible(v))tuneVideo(v,videoMode);
+          if(enabled&&eligible(v))tuneVideo(v,videoMode,false,'',autoUpscale);
         }
         observe(v,!v.paused&&!v.ended&&!v.error&&v.readyState>=2&&v.playbackRate>0,
           v.currentTime,v.currentSrc);
@@ -1277,16 +1310,18 @@
       document.addEventListener('freeze',stop);
       return {frame,label,stop,tick};
     })();
-    const videoKey='miruroRemote.quality.v1';
-    let videoMode='highest',qualityTarget=null;
+    const videoKey='miruroRemote.quality.v1',upscaleKey='miruroRemote.anime4k.v1';
+    let videoMode='highest',qualityTarget=null,autoUpscale=true;
     try{
       if(localStorage.getItem(videoKey)==='auto')videoMode='auto';
+      autoUpscale=localStorage.getItem(upscaleKey)!=='off';
     }catch{}
     function resolutionText(height,info){
       const playing=validHeight(height)?'Playing '+height+'p':'Waiting for video';
       if(!info)return playing+'\nChecking the player…';
       const hd=info.hd?'\nAlways HD • '+ccText(info.hd):'';
-      const up=(info.menu?'\nPlayer menu • '+ccText(info.menu):'')+hd+'\nAnime4K • '+(ccText(info.up)||'Switch not detected');
+      const up=(info.menu?'\nPlayer menu • '+ccText(info.menu):'')+hd+'\nAnime4K • '+(ccText(info.up)||'Switch not detected')+
+        '\nAuto-enable Anime4K • '+(autoUpscale?'On':'Off');
       if(info.checking)return playing+'\nChecking player settings…';
       const issue={gear:'Settings button not found.',shut:'The player settings stayed closed.',
         quality:'Quality menu not found.',rows:'No resolution rows detected.',changed:'The player changed. Try again.',
@@ -1305,6 +1340,10 @@
     }
     function videoQuality(mode){
       const apply=['highest','auto','enable','disable','inspect'].includes(mode)?mode:'';
+      if(mode==='enable'||mode==='disable'){
+        autoUpscale=mode==='enable';
+        try{localStorage.setItem(upscaleKey,autoUpscale?'on':'off')}catch{}
+      }
       if(mode==='highest'||mode==='auto'){
         videoMode=mode;
         try{localStorage.setItem(videoKey,mode)}catch{}
@@ -1423,7 +1462,7 @@
       const adjust=enabled&&!document.hidden&&location.pathname.startsWith('/watch/')&&
         (checkQuality||expanded||(!activeBox&&box.clientWidth>=160&&box.clientHeight>=90));
       peer.postMessage({channel,type:'poll',expanded,captions:episodeCC(),diagnosing:view==='status'&&box===diagnosticBox,
-        videoMode:adjust?videoMode:null,checkQuality,applyQuality},strm);
+        videoMode:adjust?videoMode:null,checkQuality,applyQuality,autoUpscale,episodeId},strm);
     }
     function sendCommand(box,action){
       if(!isStrm(box)||activeBox!==box||!enabled)return;
@@ -2019,7 +2058,7 @@
       if(location.pathname==='/'&&!diagnosticBox)info+='\n'+startupTimes();
       if(s.options.length)rows.push(['Choose player',picker]);
       rows.push(['Return to page',()=>{}],['Check again',status],['Reload page',()=>location.reload()],['Back to menu',openMenu]);
-      panel('Playback check  /  v0.1.17',rows,info,'status');
+      panel('Playback check  /  v0.1.18',rows,info,'status');
       if(diagnosticBox)ping(diagnosticBox);
     }
     function openMenu(){
@@ -2039,7 +2078,7 @@
       rows.push(['Recently opened',recent],['Trending',()=>go('/trending')],['Miruro home',()=>go('/')],['Previous page',()=>history.back()],['Playback check',status],['Use site controls',()=>{
         enabled=false;window.open=original;point(null);say('Site controls active. Press Back to restore Remote.',4000);
       }]);
-      panel('miruro.cx   /   v0.1.17',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
+      panel('miruro.cx   /   v0.1.18',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
     }
     showRemote=()=>{
       if(!host.isConnected) document.documentElement.append(host);
@@ -2123,6 +2162,8 @@
       if(document.hidden)return;
       const now=performance.now();
       if(lastURL!==location.href){
+        const prev=new URL(lastURL);
+        if(prev.pathname!==location.pathname||prev.searchParams.get('ep')!==new URLSearchParams(location.search).get('ep'))episodeId++;
         lastURL=location.href;awake.stop();cancelWait();if(activeBox)leave();point(null);
         try{ccDirect.sync(null,'player')}catch{}
         players.clear();lastDeep=nextPoll=nextProgress=0;
@@ -2156,7 +2197,7 @@
     if(pending)requestMenu();
     else {
       reveal();
-      say('Miruro Remote 0.1.17     •     Esc or Back for menu',4200);
+      say('Miruro Remote 0.1.18     •     Esc or Back for menu',4200);
     }
   }
   // At interactive the DOM exists, even if the site's deferred scripts
