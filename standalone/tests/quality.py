@@ -39,6 +39,7 @@ GEAR = """() => {
     gear.setAttribute('aria-expanded','false');
     v.parentElement.append(gear,panel);
     window.changes=[];
+    window.gearClicks=0;
     window.upscaled=false;
     window.heightChoice=720;
     function row(label,action) {
@@ -77,6 +78,7 @@ GEAR = """() => {
         }
     }
     gear.onclick=()=>{
+        gearClicks++;
         if(gear.getAttribute('aria-expanded')==='false'){
             gear.setAttribute('aria-expanded','true');
             showHome();
@@ -131,10 +133,34 @@ def test_quality(browser, low, high, adapter=None):
         page.route('**/*',serve)
         view=load()
         view.get_by_text('Still here',exact=True).wait_for()
+        # A click broker can try a blank window, a link targeting the TV
+        # window, a form or a script redirect, even from the player frame.
+        for context in ([page.main_frame,view] if embedded else [view]):
+            assert context.evaluate("""() => {
+                const a=document.createElement('a'), form=document.createElement('form');
+                a.target=form.target='_top';
+                a.href=form.action='https://ads.example/redirect';
+                document.body.append(a,form);
+                const click=new MouseEvent('click',{bubbles:true,cancelable:true});
+                const send=new Event('submit',{bubbles:true,cancelable:true});
+                a.dispatchEvent(click);
+                form.dispatchEvent(send);
+                a.remove();
+                form.remove();
+                const denied=open('about:blank')===null;
+                if(window.navigation)location.replace('https://ads.example/redirect');
+                return denied && click.defaultPrevented && send.defaultPrevented;
+            }""")
+        view.wait_for_function('v.currentTime>0.5')
+        assert page.url==WATCH and view.url==(FRAME if embedded else WATCH)
+        assert len(page.context.pages)==1
         view.evaluate('addChoices()')
+        open_quality()
+        page.get_by_text('Playing 180p • Highest offered 1080p',exact=False).wait_for()
+        assert view.evaluate('calls')==[]
+        page.keyboard.press('Enter')
         view.wait_for_function('v.videoHeight===1080 && !v.paused')
         view.get_by_text('Still here',exact=True).wait_for()
-        open_quality()
         page.get_by_text('Playing 1080p • Highest offered 1080p',exact=False).wait_for()
         page.get_by_text('Selected 1080p',exact=False).wait_for()
         if os.getenv('TV_SCREENSHOTS') and embedded:
@@ -179,16 +205,24 @@ def test_quality(browser, low, high, adapter=None):
         page.get_by_text('Highest available',exact=True).click()
         view=load()
         view.evaluate(GEAR)
-        view.wait_for_function("upscaled && heightChoice===1080 && !document.querySelector('.settings-menu button')")
+        # Cover a background poll, the settings page and a status refresh.
+        view.wait_for_function('v.currentTime>2.5')
         open_quality()
+        page.get_by_text('Check again',exact=True).click()
+        page.get_by_text('No quality selector detected.',exact=False).wait_for()
+        assert view.evaluate('[gearClicks,changes]')==[0,[]]
+        page.get_by_text('Highest available ✓',exact=True).click()
+        view.wait_for_function("heightChoice===1080 && !document.querySelector('.settings-menu button')")
+        assert view.evaluate('changes')==[1080]
+        page.locator('#mr-remote').get_by_text('Enable Anime4K Upscale',exact=True).click()
+        view.wait_for_function("upscaled && !document.querySelector('.settings-menu button')")
         page.get_by_text('Anime4K • On · WebGPU',exact=False).wait_for()
-        assert view.evaluate('changes')==[True,1080]
-        page.get_by_text('Anime4K Upscale • On if available',exact=True).click()
+        assert view.evaluate('changes')==[1080,True]
+        page.get_by_text('Disable Anime4K Upscale',exact=True).click()
         view.wait_for_function("!upscaled && !document.querySelector('.settings-menu button')")
         page.get_by_text('Anime4K • Off',exact=False).wait_for()
-        assert view.evaluate('changes')==[True,1080,False]
-        # The TV remembers Off. Re-enable using a mounted checkbox, then
-        # verify that repeated checks do not flip a working setting back off.
+        assert view.evaluate('changes')==[1080,True,False]
+        # Existing player preferences survive checks and repeated enables.
         view=load()
         view.evaluate("""() => {
             const label=document.createElement('label');
@@ -196,13 +230,12 @@ def test_quality(browser, low, high, adapter=None):
             label.querySelector('input').onchange=e=>calls.push(e.target.checked);
             v.parentElement.append(label);
         }""")
-        view.wait_for_function('calls.length===1')
         open_quality()
-        page.get_by_text('Anime4K Upscale • Off',exact=True).click()
-        view.wait_for_function('calls.length===2')
+        page.get_by_text('Anime4K • On',exact=False).wait_for()
+        page.locator('#mr-remote').get_by_text('Enable Anime4K Upscale',exact=True).click()
         page.get_by_text('Check again',exact=True).click()
         page.get_by_text('Anime4K • On',exact=False).wait_for()
-        assert view.evaluate('calls')==[False,True]
+        assert view.evaluate('calls')==[]
         assert not errors, errors
         page.close()
         print('Passed quality selection, 180p to 1080p, captions, Auto, HLS, fixed source and Anime4K controls for',

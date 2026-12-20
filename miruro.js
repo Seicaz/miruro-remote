@@ -1,4 +1,4 @@
-// Miruro Remote 0.1.12 • Unofficial, client-side controls.
+// Miruro Remote 0.1.13 • Unofficial, client-side controls.
 (() => {
   'use strict';
   const hosts = ['www.miruro.cx','miruro.cx'];
@@ -7,6 +7,100 @@
   // The player can respond only to the two Miruro origins, in a direct child frame.
   const strm='https://strm.cx', channel='miruro-remote-014';
   const parents=hosts.map(h=>'https://'+h);
+  // Install before the first player event, including in the embedded player.
+  // Restrict document changes only. Media and caption requests still use CDNs.
+  let blocked=0,enabled=true;
+  const original=window.open;
+  // A player with user activation can replace its parent window without
+  // calling window.open. Contain just the known cross-origin video frame.
+  const contained=new WeakSet();
+  function containPlayer(box){
+    if(!box.isConnected||box.tagName!=='IFRAME'||box.hasAttribute('srcdoc')||
+        contained.has(box)||!box.src.startsWith(strm+'/'))return;
+    contained.add(box);
+    const denied=['allow-popups','allow-popups-to-escape-sandbox','allow-top-navigation',
+      'allow-top-navigation-by-user-activation','allow-top-navigation-to-custom-protocols'];
+    if(box.hasAttribute('sandbox')){
+      if(!denied.some(token=>box.sandbox.contains(token)))return;
+      box.sandbox.remove(...denied);
+    }else{
+      box.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation allow-pointer-lock');
+    }
+    // Sandbox flags apply at navigation start. Restart the pending frame
+    // load once, immediately on insertion, without reloading the watch page.
+    box.src=box.src;
+  }
+  function watchPlayers(){
+    const observed=new WeakSet();
+    const observer=new MutationObserver(records=>{
+      for(const record of records){
+        if(record.type==='attributes'){
+          if(record.target.tagName==='IFRAME')containPlayer(record.target);
+          continue;
+        }
+        for(const node of record.addedNodes){
+          if(node.nodeType!==1)continue;
+          check(node);
+          if(node.childElementCount&&location.pathname.startsWith('/watch/'))
+            node.querySelectorAll('iframe,strmcx-embed').forEach(check);
+        }
+      }
+    });
+    function check(el){
+      if(el.tagName==='IFRAME')containPlayer(el);
+      else if(el.tagName==='STRMCX-EMBED'&&el.shadowRoot)observe(el.shadowRoot);
+    }
+    function observe(scope){
+      if(observed.has(scope))return;
+      observed.add(scope);
+      observer.observe(scope,{childList:true,subtree:true,attributeFilter:['src']});
+      scope.querySelectorAll('iframe,strmcx-embed').forEach(check);
+    }
+    observe(document);
+    window.customElements?.whenDefined('strmcx-embed').then(()=>
+      document.querySelectorAll('strmcx-embed').forEach(check));
+  }
+  function guard(...args){
+    if(!enabled)return original.apply(this,args);
+    blocked++;
+    return null;
+  }
+  function protectWindow(player){
+    const allowed=raw=>{
+      try{
+        const u=new URL(raw,location.href);
+        return u.protocol==='https:'&&!u.username&&!u.password&&
+          (player?u.origin===strm:parents.includes(u.origin));
+      }catch{return false}
+    };
+    function cancel(e){
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      blocked++;
+    }
+    function link(e){
+      if(!enabled)return;
+      const a=e.composedPath().find(n=>n.tagName==='A'&&n.hasAttribute('href'));
+      if(!a)return;
+      if(!allowed(a.href)||a.hasAttribute('download')||e.type==='auxclick'||
+          (player&&a.target&&a.target!=='_self'))return cancel(e);
+      if(a.target&&a.target!=='_self')a.target='_self';
+    }
+    try{window.open=guard}catch{/* Some hosts lock the method. */}
+    window.addEventListener('click',link,true);
+    window.addEventListener('auxclick',link,true);
+    window.addEventListener('submit',e=>{
+      if(!enabled)return;
+      const button=e.submitter,form=e.target;
+      const target=button?.formTarget||form.target;
+      const url=button?.hasAttribute('formaction')?button.formAction:form.action;
+      if((target&&target!=='_self')||!allowed(url))cancel(e);
+    },true);
+    // On supporting engines also catch script-driven location changes.
+    window.navigation?.addEventListener('navigate',e=>{
+      if(enabled&&e.cancelable&&!allowed(e.destination.url))cancel(e);
+    });
+  }
   const playerKeys={Enter:'toggle',' ':'toggle',ArrowLeft:'back10',ArrowRight:'next10',ArrowUp:'time',ArrowDown:'leave',
     MediaPlayPause:'toggle',MediaPlay:'play',MediaPause:'pause',MediaStop:'stop',MediaFastForward:'next10',MediaRewind:'back10'};
   const tvKeys={13:'toggle',32:'toggle',37:'back10',38:'time',39:'next10',40:'leave',415:'play',19:'pause',10252:'toggle',413:'stop',417:'next10',412:'back10'};
@@ -47,6 +141,22 @@
     '[role="menu"] li,[role="menu"] div,[class*="setting" i] li,[class*="setting" i] div';
   function qualityOptions(v,opened=false){
     const scope=settingsScope(v);
+    // Some menus are not mounted until the settings gear is opened.
+    // Use an exposed player only when it owns this exact video element.
+    const plyr=v.plyr;
+    if(plyr?.media===v&&Array.isArray(plyr.options?.quality)&&'quality' in plyr){
+      const options=plyr.options.quality.filter(n=>n===0||validHeight(n));
+      if(options.some(n=>n>0))
+        return options.map(height=>({height,selected:plyr.quality===height,choose:()=>{plyr.quality=height}}));
+    }
+    const hls=[v.hls,v.ownerDocument.defaultView?.hls].find(h=>h?.media===v&&
+      Array.isArray(h.levels)&&'loadLevel' in h&&'manualLevel' in h);
+    if(hls){
+      const levels=hls.levels.map((level,index)=>({height:level.height,bitrate:level.bitrate,
+        selected:hls.manualLevel===index,choose:()=>{hls.loadLevel=index}})).filter(c=>validHeight(c.height));
+      if(levels.length)levels.push({height:0,selected:hls.manualLevel===-1,choose:()=>{hls.loadLevel=-1}});
+      return levels;
+    }
     const choices=[];
     if(scope){
       // Include collapsed quality panels, never general page buttons or
@@ -65,25 +175,8 @@
         if(height<0)height=resolutionLabel(el.value);
         if(height<0)continue;
         const selected=el.matches('[aria-checked="true"],[aria-selected="true"],[data-checked]:not([data-checked="false"]),.vjs-selected,.jw-settings-item-active,.art-current');
-        choices.push({height,selected,choose:()=>el.click()});
+        choices.push({height,selected,manual:true,choose:()=>el.click()});
       }
-    }
-    if(choices.some(c=>c.height>0))return choices;
-    // Some menus are not mounted until the settings gear is opened.
-    // Use an exposed player only when it owns this exact video element.
-    const plyr=v.plyr;
-    if(plyr?.media===v&&Array.isArray(plyr.options?.quality)&&'quality' in plyr){
-      const options=plyr.options.quality.filter(n=>n===0||validHeight(n));
-      if(options.some(n=>n>0))
-        return options.map(height=>({height,selected:plyr.quality===height,choose:()=>{plyr.quality=height}}));
-    }
-    const hls=[v.hls,v.ownerDocument.defaultView?.hls].find(h=>h?.media===v&&
-      Array.isArray(h.levels)&&'loadLevel' in h&&'manualLevel' in h);
-    if(hls){
-      const levels=hls.levels.map((level,index)=>({height:level.height,bitrate:level.bitrate,
-        selected:hls.manualLevel===index,choose:()=>{hls.loadLevel=index}})).filter(c=>validHeight(c.height));
-      if(levels.length)levels.push({height:0,selected:hls.manualLevel===-1,choose:()=>{hls.loadLevel=-1}});
-      return levels;
     }
     return choices;
   }
@@ -125,10 +218,11 @@
     if(toggle)on=switchState(toggle)??on;
     return {toggle,entry,on,engine};
   }
-  // Inspect a player's mounted settings first. For a lazy submenu open only
-  // an identifiable closed gear, and close only the menu opened here.
+  // Only an explicit menu command may click settings. On some players
+  // even a synthetic click can trigger a page change or pop-up.
   const settleMenu=()=>new Promise(resolve=>setTimeout(resolve,100));
-  async function inspectSettings(v,s){
+  async function inspectSettings(v,s,action){
+    const upscale=action==='enable'||action==='disable',want=action==='enable';
     const scope=settingsScope(v);
     if(!scope||s.busy||!v.readyState)return;
     const live=()=>v.isConnected&&resolutionState.get(v)===s&&!v.ownerDocument.hidden;
@@ -136,45 +230,40 @@
     s.busy=true;
     try{
       let controls=animeControls(scope);
-      if(!s.examined&&(!s.info.top||(!controls.toggle&&controls.on!==s.want))){
+      if(upscale?(!controls.toggle&&controls.on!==want):!s.info.top){
         gear=Array.from(scope.querySelectorAll('button,[role="button"]')).find(el=>
           canPress(el)&&el.getAttribute('aria-expanded')!=='true'&&el.getAttribute('data-state')!=='open'&&
           (el.matches('[data-plyr="settings"][aria-controls],.vds-settings-button')||
            [el.title,el.getAttribute('aria-label'),el.getAttribute('data-tooltip'),el.getAttribute('data-title'),
             el.getAttribute('data-tooltip-content')].some(t=>/^(?:player |open )?settings(?:\s*\(s\))?$/i.test(t||''))));
         if(gear&&!controls.entry?.getClientRects().length&&!controls.toggle?.getClientRects().length){
-          s.examined=true;
           gear.click();opened=true;
           await settleMenu();
           if(!live())return;
           controls=animeControls(scope);
         }
       }
-      if(opened&&!controls.toggle&&canPress(controls.entry)&&controls.on!==s.want){
+      if(upscale&&!controls.toggle&&canPress(controls.entry)&&controls.on!==want&&controls.entry.getClientRects().length){
         controls.entry.click();
         await settleMenu();
         if(!live())return;
         const sub=animeControls(scope);
         controls={...sub,on:sub.on??controls.on,engine:sub.engine||controls.engine};
       }
-      if(controls.on!=null&&controls.on!==s.want&&canPress(controls.toggle)&&!s.pressed){
-        s.pressed=true;
+      if(upscale&&controls.on!=null&&controls.on!==want&&canPress(controls.toggle)){
         controls.toggle.click();
         await settleMenu();
         if(!live())return;
         controls=animeControls(scope);
       }
       if(controls.on!=null)s.up=controls.on?'On'+(controls.engine?' · '+controls.engine:''):'Off';
-      else if(s.pressed&&!s.up)s.up='Unconfirmed';
+      else if(upscale)s.up=controls.toggle?'Unconfirmed':'Switch not detected';
       else if(controls.toggle||controls.entry)s.up='State unknown';
       if(s.info)s.info.up=s.up;
-      if(opened&&live()&&!s.info.top){
+      if(!upscale&&live()&&!s.info.top){
         const findQuality=()=>Array.from(scope.querySelectorAll(menuItems+',[class*="setting" i]')).find(el=>
           canPress(el)&&el.getClientRects().length&&/^quality\s*(?:auto.*|[0-9]{3,4}p(?:\s*(?:SD|HD|FHD|UHD))?)?$/i.test(settingsLabel(el)));
-        let row=findQuality();
-        if(!row&&controls.entry&&controls.toggle&&canPress(controls.entry)&&controls.entry.getClientRects().length){
-          controls.entry.click();await settleMenu();row=findQuality();
-        }
+        const row=findQuality();
         if(row&&live()){
           row.click();await settleMenu();
           if(live())selectResolution(v,s,qualityOptions(v,true),true);
@@ -182,7 +271,7 @@
       }
     }catch{/* The player can rebuild its settings during a source change. */}
     finally{
-      if(opened&&gear.isConnected&&gear.getAttribute('aria-expanded')!=='false'&&gear.getAttribute('data-state')!=='closed'&&
+      if(opened&&live()&&gear.isConnected&&gear.getAttribute('aria-expanded')!=='false'&&gear.getAttribute('data-state')!=='closed'&&
           (gear.getAttribute('aria-expanded')==='true'||gear.getAttribute('data-state')==='open'||
            scope.querySelector('[role="menu"],[class*="settings-menu"]')?.getClientRects().length)){
         try{gear.click()}catch{}
@@ -190,32 +279,34 @@
       s.busy=false;
     }
   }
-  function tuneVideo(v,mode,want,inspect=false,retry=false){
+  function tuneVideo(v,mode,inspect=false,action=''){
     if(!v||!v.isConnected||v.error||v.ended||!['highest','auto'].includes(mode))return null;
     const now=performance.now();
     let s=resolutionState.get(v);
-    if(s&&s.want!==want&&s.mode===mode){
-      s={...s,want,next:0,busy:false,examined:false,pressed:false,up:null};
-      resolutionState.set(v,s);
-    }else if(!s||s.mode!==mode||retry){
-      s={mode,want,next:0,tries:0,last:0,top:0,info:null,started:now};
+    if(s?.busy)return s.info;
+    if(!s||s.mode!==mode||action===mode){
+      s={mode,next:0,tries:0,last:0,top:0,info:null,started:now,up:s?.up};
       resolutionState.set(v,s);
     }
-    if(s.busy||(!inspect&&now<s.next))return s.info;
-    // Reuse the existing playback checks. Probe sparsely after startup,
-    // especially for fixed-resolution servers that have no quality menu.
+    if(!inspect&&now<s.next)return s.info;
     s.next=now+(now-s.started<15000?1500:12000);
     try{
       const options=qualityOptions(v);
-      if(options.length||!s.info?.top)selectResolution(v,s,options,retry);
-      if(retry||!v.paused||v.played.length)inspectSettings(v,s).catch(()=>{});
+      if(options.length||!s.info?.top)selectResolution(v,s,options,inspect?action===mode:null);
+      if(inspect){
+        const scope=settingsScope(v);
+        const controls=scope&&animeControls(scope);
+        if(controls?.on!=null)s.info.up=s.up=controls.on?'On'+(controls.engine?' · '+controls.engine:''):'Off';
+        if(action==='enable'||action==='disable'||(action===mode&&!s.info.top))
+          inspectSettings(v,s,action).catch(()=>{});
+      }
       return s.info;
     }catch{
       s.info={failed:true,up:s.up};
       return s.info;
     }
   }
-  function selectResolution(v,s,options,retry){
+  function selectResolution(v,s,options,explicit){
     const now=performance.now(),mode=s.mode;
     const highest=options.filter(c=>c.height>0).sort((a,b)=>b.height-a.height||
       (b.bitrate||0)-(a.bitrate||0))[0];
@@ -224,8 +315,10 @@
     const selected=options.find(c=>c.selected)?.height??-1;
     const target=mode==='highest'?highest:auto;
     if(s.top!==top){s.top=top;s.tries=0}
-    const info=s.info={top,selected,auto:!!auto,requested:s.tries>0,up:s.up};
-    if(!target||target.selected||!top||!v.readyState||(!retry&&v.paused&&!v.played.length))return info;
+    const info=s.info={top,selected,auto:!!auto,manual:!!target?.manual,requested:s.tries>0,up:s.up};
+    if(!target||target.selected||!top||!v.readyState)return info;
+    // null is background playback, false is a read-only menu inspection.
+    if(explicit===false||(!explicit&&(target.manual||v.paused||!v.played.length)))return info;
     if(mode==='highest'&&v.videoHeight>top)return info;
     // A selection can itself trigger a reload. Never click continuously,
     // and only retry an unacknowledged choice if a lower setting is confirmed.
@@ -517,12 +610,11 @@
       }
       if(pref!=='off'&&!wanted){clearText();return}
       if(pref.mode!=='tv'||overlayTrack!==wanted)clearText();
-      if(wanted&&pref.mode==='tv'&&(!overlayTrack||explicit)){
+      if(wanted&&pref.mode==='tv'&&explicit){
         // Selecting the corresponding language can start a player-managed
         // download. A generic CC toggle could turn the default off.
         const option=matchingOption(wanted);
-        if(option&&option.el.getAttribute('aria-checked')!=='true'&&!wanted.cues?.length&&
-           (explicit||wanted.mode==='disabled'))
+        if(option&&option.el.getAttribute('aria-checked')!=='true'&&!wanted.cues?.length)
           option.el.click();
         if(!tracks().includes(wanted))return;
       }
@@ -596,6 +688,7 @@
     const cc=captionController(null);
     if(window===top||parent!==top||window.__mrStrm014)return;
     window.__mrStrm014=true;
+    protectWindow(true);
     let peer='',expanded=false,selected=null,diagnosing=false;
     trackWaits();
     const send=(type,extra={})=>{if(peer)parent.postMessage({channel,type,...extra},peer)};
@@ -621,7 +714,7 @@
       send('state',{action,result,video:!!v,paused:v?.paused!==false||!!v?.ended||v?.playbackRate===0,
         position:Math.floor(v?.currentTime||0),width:v?.videoWidth||0,height:v?.videoHeight||0,
         seekable:!!v?.seekable?.length,error:v?.error?.code||0,
-        quality:diagnosing&&v?quality(v):undefined,resolution});
+        quality:diagnosing&&v?quality(v):undefined,resolution,blocked});
     }
     for(const type of ['playing','pause','ended','emptied','error']){
       document.addEventListener(type,e=>{
@@ -654,7 +747,7 @@
         peer=e.origin;expanded=m.expanded===true;diagnosing=m.diagnosing===true;
         const v=media();
         try{cc.sync(v,m.captions||'player')}catch{}
-        const resolution=tuneVideo(v,m.videoMode,m.upscale===true,m.checkQuality===true,m.applyQuality===true);
+        const resolution=tuneVideo(v,m.videoMode,m.checkQuality===true,m.applyQuality);
         report('poll','',v,resolution);return;
       }
       if(m.type==='captions'&&peer===e.origin&&Number.isSafeInteger(m.id)&&m.request){
@@ -682,6 +775,8 @@
   }
   if (location.protocol !== 'https:' || !hosts.includes(location.hostname) || window.__mrRemote01) return;
   window.__mrRemote01 = true;
+  protectWindow(false);
+  if(window===top)watchPlayers();
   if(window!==top){
     // Relay only the Back key from a direct Miruro player frame.
     if(parent===top) window.addEventListener('keydown',e=>{
@@ -708,23 +803,6 @@
       return hosts.includes(u.hostname) && u.protocol === 'https:' && !u.port && !u.username && !u.password ? u : null;
     } catch {return null}
   };
-  let blocked = 0, enabled = true;
-  let original = window.open;
-  const guard = function(...args) {
-    if (!enabled) return original.apply(this,args);
-    blocked++;
-    return null;
-  };
-  function guardClick(e) {
-    if (!enabled) return;
-    const a = e.composedPath().find(n => n.tagName === 'A' && n.hasAttribute('href'));
-    if (!a) return;
-    const url = local(a.href);
-    if (!url || a.hasAttribute('download')) {
-      e.preventDefault(); e.stopImmediatePropagation(); blocked++; return;
-    }
-    if (a.target && a.target !== '_self') a.target = '_self';
-  }
   // Miruro creates cards in batches. Let the browser schedule distant posters
   // without reading layout, changing URLs or delaying the first rows.
   function schedulePosters(){
@@ -754,8 +832,6 @@
         document.querySelector('#challenge-running,#challenge-form,#cf-error-details')) return;
     schedulePosters();
     trackWaits();
-    original=window.open;window.open = guard;
-    window.addEventListener('click', guardClick, true);
     const host = document.createElement('div');
     host.id = 'mr-remote';
     host.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important';
@@ -958,7 +1034,7 @@
         if(v?.tagName!=='VIDEO')return;
         if(allowed()&&(v===activeVideo||(!activeVideo&&v.readyState>=1))){
           try{ccDirect.sync(v,episodeCC())}catch{}
-          if(enabled&&eligible(v))tuneVideo(v,videoMode,wantUpscale);
+          if(enabled&&eligible(v))tuneVideo(v,videoMode);
         }
         observe(v,!v.paused&&!v.ended&&!v.error&&v.readyState>=2&&v.playbackRate>0,
           v.currentTime,v.currentSrc);
@@ -987,46 +1063,44 @@
       document.addEventListener('freeze',stop);
       return {frame,label,stop,tick};
     })();
-    const videoKey='miruroRemote.quality.v1',upscaleKey='miruroRemote.anime4k.v1';
-    let videoMode='highest',qualityTarget=null,wantUpscale=true;
+    const videoKey='miruroRemote.quality.v1';
+    let videoMode='highest',qualityTarget=null;
     try{
       if(localStorage.getItem(videoKey)==='auto')videoMode='auto';
-      wantUpscale=localStorage.getItem(upscaleKey)!=='off';
     }catch{}
     function resolutionText(height,info){
       const playing=validHeight(height)?'Playing '+height+'p':'Waiting for video';
       if(!info)return playing+'\nChecking the player…';
       const up='\nAnime4K • '+(ccText(info.up)||'Switch not detected');
       if(info.failed)return playing+'\nCould not change quality on this player.'+up;
-      if(!validHeight(info.top))return playing+'\nNo quality selector detected. The player controls resolution.'+up;
+      if(!validHeight(info.top))return playing+'\nNo quality selector detected. Select Highest available to check settings.'+up;
       const target=videoMode==='highest'?info.top:0;
       const label=target?target+'p':'Auto';
       const result=info.selected===target?'Selected '+label:
         !target&&!info.auto?'Auto is unavailable here. The player keeps its current setting.':
-        info.requested?'Requested '+label:'Waiting for playback';
+        info.requested?'Requested '+label:info.manual?'Press OK on '+(target?'Highest available':'Auto')+' to apply':'Waiting for playback';
       return playing+'  •  Highest offered '+info.top+'p\n'+result+up;
     }
     function videoQuality(mode){
-      const apply=mode==='highest'||mode==='auto'||mode==='upscale'||mode==='retry';
-      if(mode==='upscale'){
-        wantUpscale=!wantUpscale;
-        try{localStorage.setItem(upscaleKey,wantUpscale?'on':'off')}catch{}
-      }else if(mode==='highest'||mode==='auto'){
+      const apply=['highest','auto','enable','disable'].includes(mode)?mode:'';
+      if(mode==='highest'||mode==='auto'){
         videoMode=mode;
         try{localStorage.setItem(videoKey,mode)}catch{}
       }
       const s=scan(),v=s.best?.v,box=s.candidate?.box;
       qualityTarget=v||(isStrm(box)?box:null);
-      const status=v?resolutionText(v.videoHeight,tuneVideo(v,videoMode,wantUpscale,true,apply)):
+      const status=v?resolutionText(v.videoHeight,tuneVideo(v,videoMode,true,apply)):
         qualityTarget?resolutionText(stateFor(box)?.height,stateFor(box)?.resolution):
         'Start the episode on a supported player, then check again.';
       panel('Video quality',[
         ['Highest available'+(videoMode==='highest'?'  ✓':''),()=>videoQuality('highest')],
         ['Auto'+(videoMode==='auto'?'  ✓':''),()=>videoQuality('auto')],
-        ['Anime4K Upscale • '+(wantUpscale?'On if available':'Off'),()=>videoQuality('upscale')],
+        ['Enable Anime4K Upscale',()=>videoQuality('enable')],
+        ['Disable Anime4K Upscale',()=>videoQuality('disable')],
         ['Check again',()=>videoQuality('retry')],['Back to menu',openMenu]
       ],status,'video-quality');
-      if(mode==='upscale')select(2);
+      if(mode==='enable')select(2);
+      else if(mode==='disable')select(3);
       else if(mode==='auto')select(1);
       if(!v&&qualityTarget)ping(box,activeBox===box,apply);
     }
@@ -1104,10 +1178,16 @@
       ccPending.timer=setTimeout(()=>finishCC(id,box,{error:'No reply from the player. Try reloading the episode.'}),2600);
       ping(box);
       box.contentWindow?.postMessage({channel,type:'captions',id,request},strm);
+      ccPending.sent=true;
     }
     function ping(box,expanded=activeBox===box,applyQuality=false){
       if(!isStrm(box))return;
+      // A poll with the old subtitle preference can undo an in-flight
+      // selection and cause the same subtitle file to load twice.
+      if(ccPending?.box===box&&ccPending.sent&&ccPending.request.apply)return;
       if(!knownFrames.has(box)){
+        // Covers a shadow root attached after its host was inserted.
+        containPlayer(box);
         knownFrames.add(box);
         box.addEventListener('load',()=>{connections.delete(box);attempts.delete(box);ping(box)});
       }
@@ -1119,7 +1199,7 @@
       const adjust=enabled&&!document.hidden&&location.pathname.startsWith('/watch/')&&
         (checkQuality||expanded||(!activeBox&&box.clientWidth>=160&&box.clientHeight>=90));
       peer.postMessage({channel,type:'poll',expanded,captions:episodeCC(),diagnosing:view==='status'&&box===diagnosticBox,
-        videoMode:adjust?videoMode:null,upscale:wantUpscale,checkQuality,applyQuality},strm);
+        videoMode:adjust?videoMode:null,checkQuality,applyQuality},strm);
     }
     function sendCommand(box,action){
       if(!isStrm(box)||activeBox!==box||!enabled)return;
@@ -1147,7 +1227,8 @@
       if(!c.video)return 'strm.cx connected • No video found inside the frame yet.';
       if(c.error)return 'strm.cx connected • Media error '+c.error;
       return 'strm.cx connected • '+(c.paused?'Paused':'Playing')+' • '+timeText(c.position)+
-        (c.height?' • '+c.height+'p':'')+'\n'+(c.seekable?'10-second seeking available':'Seeking unavailable')+'\n'+awake.label()+qualityText(c.quality);
+        (c.height?' • '+c.height+'p':'')+'\n'+(c.seekable?'10-second seeking available':'Seeking unavailable')+'\n'+awake.label()+qualityText(c.quality)+
+        (blocked+c.blocked?'\n'+(blocked+c.blocked)+' blocked links, pop-ups or redirects':'');
     }
     let diagnosticBox=null, accessStatus='unknown';
     window.addEventListener('mr-access-status',e=>{
@@ -1170,7 +1251,7 @@
       const previous=stateFor(box);
       const num=n=>Number.isFinite(n)?Math.min(1e8,Math.max(0,Math.floor(n))):0;
       const c={at:Date.now(),src:box.src,video:m.video===true,paused:m.paused===true,seekable:m.seekable===true,
-        position:num(m.position),height:num(m.height),error:num(m.error),quality:m.quality,resolution:m.resolution};
+        position:num(m.position),height:num(m.height),error:num(m.error),quality:m.quality,resolution:m.resolution,blocked:num(m.blocked)};
       connections.set(box,c);
       awake.frame(box,c);
       if(view==='status'&&diagnosticBox===box)$('footer').textContent=playbackState(box);
@@ -1203,7 +1284,7 @@
         const v=qualityTarget;
         if(!v.isConnected){$('footer').textContent='Player changed. Select Check again.';return}
         if(isStrm(v))ping(v);
-        else if(v.tagName==='VIDEO')$('footer').textContent=resolutionText(v.videoHeight,tuneVideo(v,videoMode,wantUpscale,true));
+        else if(v.tagName==='VIDEO')$('footer').textContent=resolutionText(v.videoHeight,tuneVideo(v,videoMode,true));
       }
       else if(activeBox&&isStrm(activeBox))ping(activeBox);
       else if(view==='status'&&diagnosticBox){
@@ -1381,6 +1462,9 @@
       if(!visible(el))return openMenu();
       if(edit(el)){el.focus();el.click();return}
       if (el.tagName==='VIDEO') return watch(el);
+      // A real episode link doesn't need a simulated click on the website.
+      const link=el.closest('a[href]');
+      if(link&&!link.hasAttribute('download')&&local(link.href)?.pathname.startsWith('/watch/'))return go(link.href);
       el.click();
     }
     function toggle(v,mode){
@@ -1711,7 +1795,7 @@
       if(location.pathname==='/'&&!diagnosticBox)info+='\n'+startupTimes();
       if(s.options.length)rows.push(['Choose player',picker]);
       rows.push(['Return to page',()=>{}],['Check again',status],['Reload page',()=>location.reload()],['Back to menu',openMenu]);
-      panel('Playback check  /  v0.1.12',rows,info,'status');
+      panel('Playback check  /  v0.1.13',rows,info,'status');
       if(diagnosticBox)ping(diagnosticBox);
     }
     function openMenu(){
@@ -1731,7 +1815,7 @@
       rows.push(['Recently opened',recent],['Trending',()=>go('/trending')],['Miruro home',()=>go('/')],['Previous page',()=>history.back()],['Playback check',status],['Use site controls',()=>{
         enabled=false;window.open=original;point(null);say('Site controls active. Press Back to restore Remote.',4000);
       }]);
-      panel('miruro.cx   /   v0.1.12',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
+      panel('miruro.cx   /   v0.1.13',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
     }
     showRemote=()=>{
       if(!host.isConnected) document.documentElement.append(host);
@@ -1848,7 +1932,7 @@
     if(pending)requestMenu();
     else {
       reveal();
-      say('Miruro Remote 0.1.12     •     Esc or Back for menu',4200);
+      say('Miruro Remote 0.1.13     •     Esc or Back for menu',4200);
     }
   }
   // At interactive the DOM exists, even if the site's deferred scripts

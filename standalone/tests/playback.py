@@ -82,7 +82,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.wait_for_load_state()
         frame = page.frame(url="https://strm.cx/embed")
     frame.wait_for_function("document.querySelector('video').readyState>=3")
+    # A real click gives an unrestrained player permission to navigate
+    # the TV window, bypassing ordinary link and window.open listeners.
+    frame.evaluate("""() => {
+      document.addEventListener('click',()=>{
+        try { top.location.href='https://ads.example/takeover' }
+        catch(error) { window.denied=error.name }
+      },{once:true,capture:true});
+    }""")
     frame.click("body", position={"x": 4, "y": 4})
+    assert frame.evaluate("window.denied==='SecurityError'") and page.url==watch
     frame.evaluate("document.querySelector('video').play()")
     press("Escape")
     page.get_by_text("Add to favorites",exact=True).click()

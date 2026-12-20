@@ -12,15 +12,19 @@ An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or 
 
 Keep the working TizenBrew module available until you verify the new app on your own firmware. This is a developer build. There is no Samsung Store release, TV certification or guaranteed performance gain.
 
-## Video quality in Remote 0.1.12
+## Episode playback in Remote 0.1.13
 
-With automatic updates on, fully exit and reopen Miruro TV 1.0.2 through 1.0.5. Press **Back** on an episode and look for **Remote v0.1.12**. Widget 1.0.6 bundles the same controls if the update check fails.
+Fully exit and reopen Miruro TV with automatic updates on. On widgets 1.0.2 through 1.0.6, press **Back** on Miruro and look for **Remote v0.1.13**. Widget 1.0.7 bundles the same controls if the update check fails.
 
-Start an episode and open **Back → Video quality**. Both preferences are saved separately in local storage for the current Miruro site.
+The remote opens episode links directly and leaves the player's settings menu alone during startup. It blocks pop-ups and external links and limits the embedded strm.cx player's ability to navigate the TV window. The browser may restart the frame load once to apply those limits. These controls cannot remove ads included in a video stream.
 
-- **Highest available** is the default. The remote asks the current player for the highest resolution it offers. **Playing** shows the resolution the browser reports for the video. It can take a few seconds for a change to appear while buffered video plays. Select **Auto** to let the player adapt to your connection if it offers that option.
-- **Anime4K Upscale** defaults to **On if available**. The remote can briefly open the player's settings to look for its Anime4K switch and quality options. It only changes an identifiable switch with a readable state, leaving renderer selection to the player. The status at the bottom shows what the player reported. Upscaling does not change the source resolution. Turn this option off first if playback stutters.
-- **Check again** retries detection. A fixed source, a different player layout or an unsupported TV can leave either control unavailable. The remote does not change servers or install a separate upscaler.
+### Video quality
+
+Start an episode and open **Back → Video quality**.
+
+- **Highest available** is the default preference. The remote automatically requests the highest resolution when the playing video exposes a compatible player API. If the player only offers a settings menu, press **OK** on **Highest available** to request it for this episode. Select **Auto** to let the player adapt where available. The checkmark shows your saved preference. **Playing** shows the decoded resolution, which may take a few seconds to change.
+- **Enable Anime4K Upscale** and **Disable Anime4K Upscale** operate the player's own switch on request. The player controls the renderer. The remote leaves that setting alone on new episodes. If playback stutters, try disabling upscaling.
+- **Check again** reads the player status without pressing any settings controls. A fixed source, a different player layout or an unsupported TV can leave either control unavailable.
 
 ## Subtitles
 
@@ -81,6 +85,6 @@ npm run build
 npm test
 ```
 
-The output is an unsigned **dist/MiruroTV-1.0.6.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated 180p and 1080p videos, simulated quality and Anime4K controls and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
+The output is an unsigned **dist/MiruroTV-1.0.7.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated 180p and 1080p videos, simulated quality and Anime4K controls and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
 
 The companion bundles adbhost, chrome-remote-interface and ws. Their licenses are included in NOTICE.txt. This project is unofficial and unaffiliated with Miruro, Samsung or TizenBrew.
