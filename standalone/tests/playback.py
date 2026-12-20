@@ -126,5 +126,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     hd=Path(tmp, 'hd.webm')
     subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=color=teal:size=1920x1080:rate=2",
                     "-t", "4", "-c:v", "libvpx", "-deadline", "realtime", "-b:v", "140k", str(hd)],check=True)
-    test_quality(browser, video, hd.read_bytes())
+    sd=Path(tmp, 'sd.webm')
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=color=teal:size=854x480:rate=5",
+                    "-t", "12", "-c:v", "libvpx", "-deadline", "realtime", "-b:v", "60k", str(sd)],check=True)
+    test_quality(browser, video, hd.read_bytes(), sd.read_bytes())
     browser.close()

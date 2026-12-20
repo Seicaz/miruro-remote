@@ -90,7 +90,100 @@ GEAR = """() => {
 }"""
 
 
-def test_quality(browser, low, high, adapter=None):
+# The site's Quality menu combines an HD badge and a bitrate in each row.
+# Render the menu outside the wrapper on embedded players. Rebuild the rows
+# after changing Always HD so a stale click cannot pass the playback test.
+HD_MENU = """() => {
+    const host=window===top?v.parentElement:document.body;
+    const gear=document.createElement('button');
+    gear.innerHTML='<svg class="lucide-settings"></svg>';
+    gear.setAttribute('aria-expanded','false');
+    const panel=document.createElement('div');
+    panel.className='settings-menu';
+    host.append(gear,panel);
+    window.changes=[];
+    window.gearClicks=0;
+    window.always=localStorage.getItem('fixture.hd')==='on';
+    window.selected=480;
+    function row(label,action) {
+        const wrap=document.createElement('div');
+        const button=document.createElement('button');
+        button.innerHTML=label;
+        button.onclick=action;
+        wrap.append(button);
+        panel.append(wrap);
+        return button;
+    }
+    function home(){
+        panel.replaceChildren();
+        row('Playback speed',()=>{throw Error('Wrong setting')});
+        row('<span>Quality</span><span>'+selected+'p</span>',()=>{
+            panel.replaceChildren();
+            setTimeout(quality,240);
+        });
+    }
+    function play(height){
+        selected=height;
+        v.src=height===1080?'/hd.webm':'/sd.webm';
+        v.play();
+    }
+    function quality(){
+        panel.replaceChildren();
+        row('Quality<span>'+selected+'p</span>',()=>{throw Error('Clicked title')});
+        const hd=row('<span>Always HD</span><span role="switch" aria-checked="'+always+'"></span>',()=>{
+            always=!always;
+            changes.push(always?'on':'off');
+            localStorage.setItem('fixture.hd',always?'on':'off');
+            panel.replaceChildren();
+            setTimeout(quality,160);
+        });
+        row('Auto',()=>{changes.push('auto');play(480);home()});
+        for(const n of [1080,480]){
+            const label=(selected===n?'✓':'')+'<span>'+n+'p</span>'+
+                (n===1080?'<sup>HD</sup><span>5.29 Mbps</span>':'<span>1.84 Mbps</span>');
+            row(label,()=>{changes.push(n);play(n);home()});
+        }
+    }
+    gear.onclick=()=>{
+        gearClicks++;
+        const open=gear.getAttribute('aria-expanded')==='true';
+        gear.setAttribute('aria-expanded',String(!open));
+        panel.replaceChildren();
+        if(!open)setTimeout(home,180);
+    };
+    play(always?1080:480);
+}"""
+
+
+def check_always_hd(page, load, open_quality):
+    view=load()
+    view.evaluate(HD_MENU)
+    view.wait_for_function('v.videoHeight===480 && !v.paused')
+    open_quality()
+    assert view.evaluate('gearClicks')==0
+    page.keyboard.press('Enter')
+    view.wait_for_function('v.videoHeight===1080 && !v.paused')
+    page.get_by_text('Playing 1080p • Highest offered 1080p • 5.29 Mbps',exact=False).wait_for()
+    page.get_by_text('Always HD • On',exact=False).wait_for()
+    view.get_by_text('Still here',exact=True).wait_for()
+    assert view.evaluate('[changes,gearClicks]')==[['on',1080],2]
+    # Simulate another episode on a player that remembers Always HD.
+    view=load()
+    view.evaluate(HD_MENU)
+    view.wait_for_function('v.videoHeight===1080 && v.currentTime>2.2')
+    assert view.evaluate('[changes,gearClicks]')==[[],0]
+    open_quality()
+    page.keyboard.press('Enter')
+    view.wait_for_function('gearClicks===2')
+    assert view.evaluate('changes')==[]
+    page.keyboard.press('ArrowDown')
+    page.keyboard.press('Enter')
+    view.wait_for_function('v.videoHeight===480 && !v.paused')
+    assert view.evaluate('changes')==['off','auto']
+    page.get_by_text('Always HD • Off',exact=False).wait_for()
+
+
+def test_quality(browser, low, high, sd, adapter=None):
     source=adapter or Path(__file__).resolve().parents[1] / 'dist/remote-test.js'
     for embedded in [True, False]:
         page=browser.new_page(viewport={'width':1280,'height':720})
@@ -103,8 +196,8 @@ def test_quality(browser, low, high, adapter=None):
 
         def serve(route):
             url=urlsplit(route.request.url)
-            if url.path in ['/low.webm','/hd.webm']:
-                video=high if url.path=='/hd.webm' else low
+            if url.path in ['/low.webm','/hd.webm','/sd.webm']:
+                video=high if url.path=='/hd.webm' else sd if url.path=='/sd.webm' else low
                 start=int(route.request.headers.get('range','bytes=0-').split('=')[1].split('-')[0])
                 return route.fulfill(status=206,body=video[start:],content_type='video/webm',
                                      headers={'accept-ranges':'bytes',
@@ -238,6 +331,7 @@ def test_quality(browser, low, high, adapter=None):
         page.get_by_text('Check again',exact=True).click()
         page.get_by_text('Anime4K • On',exact=False).wait_for()
         assert view.evaluate('calls')==[]
+        check_always_hd(page, load, open_quality)
         assert not errors, errors
         page.close()
         print('Passed quality selection, 180p to 1080p, captions, Auto, HLS, fixed source and Anime4K controls for',
