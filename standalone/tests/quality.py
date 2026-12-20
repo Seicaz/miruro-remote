@@ -117,7 +117,9 @@ def test_quality(browser, low, high, adapter=None):
             route.fulfill(content_type='text/html',body=body)
 
         def load():
-            page.goto(WATCH)
+            page.goto(WATCH,wait_until="domcontentloaded")
+            if embedded:
+                page.frame_locator('iframe').locator('video').wait_for()
             view=page.frame(url=FRAME) if embedded else page.main_frame
             view.wait_for_function('v.videoHeight===180 && !v.paused')
             return view

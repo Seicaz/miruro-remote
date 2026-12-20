@@ -76,12 +76,18 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     press("Enter")
     assert page.locator("a").evaluate("el=>el===document.activeElement")
     press("Enter")
-    page.wait_for_url(watch)
-    frame = page.frame(url="https://strm.cx/embed")
-    if not frame:
-        page.wait_for_load_state()
-        frame = page.frame(url="https://strm.cx/embed")
-    frame.wait_for_function("document.querySelector('video').readyState>=3")
+
+    def ready_player():
+        # Replacing the initial frame navigation can delay the outer load
+        # event. Wait for the actual cross-origin player and decoded media.
+        page.wait_for_url(watch,wait_until="domcontentloaded")
+        page.frame_locator('iframe').locator('video').wait_for()
+        current=page.frame(url="https://strm.cx/embed")
+        assert current, [f.url for f in page.frames]
+        current.wait_for_function("document.querySelector('video').readyState>=3")
+        return current
+
+    frame = ready_player()
     # A real click gives an unrestrained player permission to navigate
     # the TV window, bypassing ordinary link and window.open listeners.
     frame.evaluate("""() => {
@@ -111,9 +117,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     press("ArrowDown")
     screenshot("saved")
     press("Enter")
-    page.wait_for_url(watch)
-    page.wait_for_load_state()
-    frame = page.frame(url="https://strm.cx/embed")
+    frame = ready_player()
     frame.wait_for_function("document.querySelector('video').currentTime>=9.9")
     assert not errors, errors
     print("Passed navigation, search, favorite, embedded video, fullscreen, pause, seek, persistence, resume and origin checks.")

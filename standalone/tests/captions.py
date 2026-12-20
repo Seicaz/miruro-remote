@@ -61,7 +61,9 @@ def test_captions(browser, movie, adapter=None):
         page.route("**/*",serve)
 
         def load():
-            page.goto(watch)
+            page.goto(watch,wait_until="domcontentloaded")
+            if embedded:
+                page.frame_locator('iframe').locator('video').wait_for()
             view = page.frame(url=frame_src) if embedded else page.main_frame
             view.wait_for_function("document.querySelector('video')?.readyState>=2")
             view.evaluate("document.querySelector('video').pause()")
