@@ -1,6 +1,6 @@
 # Miruro TV
 
-An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or newer. It installs under its own **Miruro TV** icon. The TizenBrew module in the parent folder is unchanged. You can keep both installed.
+An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or newer. It installs under its own **Miruro TV** icon. It shares remote controls with the TizenBrew module in the parent folder. You can keep both installed.
 
 ## Install on a Samsung TV
 
@@ -12,11 +12,19 @@ An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or 
 
 Keep the working TizenBrew module available until you verify the new app on your own firmware. This is a developer build. There is no Samsung Store release, TV certification or guaranteed performance gain.
 
+## Subtitles in Remote 0.1.9
+
+With automatic updates on, fully exit and reopen Miruro TV 1.0.2. Press **Back** on an episode and look for **Remote v0.1.9**. Widget 1.0.3 also bundles these controls for offline startup or when the update check fails.
+
+1. Choose **Audio → Sub** on Miruro and start the episode. When the player has no active track, the remote tries to enable an English dialogue track if available.
+2. Press **Back → Subtitles**. Choose **TV text • English** to draw the timed text over the video in either size. To use the player's renderer, choose a language directly. You can also choose **Subtitles off**. The remote saves your choice in the current Miruro site's local storage.
+3. If the player provides its own language menu, choose **Player • English**. If the track list is empty, try **Check again** after playback starts or **Player CC button** if available. If there are no tracks or the file fails to load, try another server. The remote uses captions supplied by the player and cannot generate missing subtitles.
+
 ## Updating from 1.0.0 or 1.0.1
 
 Install the new widget over the old one with the same signing certificate. Startup changes are part of the widget and require a local install. A remote script update cannot replace the launcher. The startup screen shows the installed version, current step and any error code. Use OK to retry after an error.
 
-Version 1.0.2 also checks that the remote is present after the site opens. The TV home screen should say **What’s on tonight?**. Press **OK** on **Browse Miruro** to highlight the first visible title in mint. Move with the arrows, then press **OK** again to open it. Press **Back** on the website to open the remote menu. If the site only scrolls, check which version appeared on the startup screen, whether the TV home screen appeared and whether Back opens the menu.
+Versions 1.0.2 and later check that the remote is present after the site opens. The TV home screen should say **What’s on tonight?**. Press **OK** on **Browse Miruro** to highlight the first visible title in mint. Move with the arrows, then press **OK** again to open it. Press **Back** on the website to open the remote menu. If the site only scrolls, check which version appeared on the startup screen, whether the TV home screen appeared and whether Back opens the menu.
 
 | Code | Where startup stopped |
 | --- | --- |
@@ -61,6 +69,6 @@ npm run build
 npm test
 ```
 
-The output is an unsigned **dist/MiruroTV-1.0.2.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with a generated local video, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
+The output is an unsigned **dist/MiruroTV-1.0.3.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated local video and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
 
 The companion bundles adbhost, chrome-remote-interface and ws. Their licenses are included in NOTICE.txt. This project is unofficial and unaffiliated with Miruro, Samsung or TizenBrew.

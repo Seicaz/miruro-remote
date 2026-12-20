@@ -10,6 +10,7 @@ import tempfile
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 from catalog import test_catalog
+from captions import test_captions
 
 base = Path(__file__).resolve().parents[1]
 home = "https://www.miruro.cx/"
@@ -107,4 +108,5 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     assert not errors, errors
     print("Passed navigation, search, favorite, embedded video, fullscreen, pause, seek, persistence, resume and origin checks.")
     test_catalog(browser)
+    test_captions(browser, video)
     browser.close()
