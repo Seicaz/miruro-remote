@@ -12,9 +12,9 @@ An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or 
 
 Keep the working TizenBrew module available until you verify the new app on your own firmware. This is a developer build. There is no Samsung Store release, TV certification or guaranteed performance gain.
 
-## Episode playback in Remote 0.1.15
+## Episode playback in Remote 0.1.16
 
-Fully exit and reopen Miruro TV with automatic updates on. On widgets 1.0.2 through 1.0.7, press **Back** on Miruro and look for **Remote v0.1.15**. Widget 1.0.8 bundles the same controls if the update check fails.
+Fully exit and reopen Miruro TV with automatic updates on. On widgets 1.0.2 through 1.0.8, press **Back** on Miruro and look for **Remote v0.1.16**. Widget 1.0.9 bundles the same controls if the update check fails.
 
 The remote opens episode links directly and leaves the player's settings menu alone during startup. It blocks pop-ups and external links and limits the embedded strm.cx player's ability to navigate the TV window. The browser may restart the frame load once to apply those limits. These controls cannot remove ads included in a video stream.
 
@@ -88,6 +88,6 @@ npm run build
 npm test
 ```
 
-The output is an unsigned **dist/MiruroTV-1.0.8.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated 180p, 480p and 1080p videos, simulated resolution lists, Always HD and Anime4K controls and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
+The output is an unsigned **dist/MiruroTV-1.0.9.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated 180p, 480p and 1080p videos, simulated resolution lists, Always HD and Anime4K controls and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
 
 The companion bundles adbhost, chrome-remote-interface and ws. Their licenses are included in NOTICE.txt. This project is unofficial and unaffiliated with Miruro, Samsung or TizenBrew.

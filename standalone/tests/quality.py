@@ -72,9 +72,13 @@ GEAR = """() => {
     function showQuality(){
         panel.replaceChildren();
         row('Quality',showHome);
+        row('Always HD',()=>{throw Error('Never toggle an unreadable switch')});
         for(const n of [720,1080,480]){
-            row(n+'p',()=>{changes.push(n);window.heightChoice=n;showHome()})
-              .setAttribute('aria-checked',String(n===heightChoice));
+            const item=document.createElement('div');
+            item.innerHTML=n+'p'+(n===1080?'<sup>HD</sup><span>5.29 Mbps</span>':'<span>1.84 Mbps</span>');
+            item.setAttribute('aria-checked',String(n===heightChoice));
+            item.onclick=()=>{changes.push(n);window.heightChoice=n;showHome()};
+            panel.append(item);
         }
     }
     gear.onclick=()=>{
@@ -308,6 +312,7 @@ def test_quality(browser, low, high, sd, adapter=None):
         assert view.evaluate('[gearClicks,changes]')==[0,[]]
         page.get_by_text('Highest available ✓',exact=True).click()
         view.wait_for_function("heightChoice===1080 && !document.querySelector('.settings-menu button')")
+        page.get_by_text('Always HD • State unknown',exact=False).wait_for()
         assert view.evaluate('changes')==[1080]
         page.locator('#mr-remote').get_by_text('Enable Anime4K Upscale',exact=True).click()
         view.wait_for_function("upscaled && !document.querySelector('.settings-menu button')")
@@ -334,5 +339,5 @@ def test_quality(browser, low, high, sd, adapter=None):
         check_always_hd(page, load, open_quality)
         assert not errors, errors
         page.close()
-        print('Passed quality selection, 180p to 1080p, captions, Auto, HLS, fixed source and Anime4K controls for',
+        print('Passed 180p and 480p to 1080p, Always HD, captions, Auto, HLS, fixed source and Anime4K controls for',
               'embedded' if embedded else 'direct')

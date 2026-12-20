@@ -1,4 +1,4 @@
-// Miruro Remote 0.1.15 • Unofficial, client-side controls.
+// Miruro Remote 0.1.16 • Unofficial, client-side controls.
 (() => {
   'use strict';
   const hosts = ['www.miruro.cx','miruro.cx'];
@@ -172,9 +172,10 @@
           el.getAttribute('data-tooltip-content'),el.textContent].some(t=>settings.test(t?.trim()||'')))return el;
     }
   }
+  const qualitySummary=/^quality\s*(?:auto(?:matic)?(?:\s*\(?\d{3,4}p\)?)?|\d{3,4}p(?:\s*(?:SD|HD|FHD|UHD))?)?$/i;
   function findQuality(scope){
     return Array.from(scope.querySelectorAll(menuItems)).find(el=>
-      /^quality\s*(?:auto(?:matic)?(?:\s*\(?\d{3,4}p\)?)?|\d{3,4}p(?:\s*(?:SD|HD|FHD|UHD))?)?$/i.test(settingsLabel(el))&&
+      qualitySummary.test(settingsLabel(el))&&
       available(el)&&rowCandidate(el)&&!el.querySelector('video'));
   }
   function hdControl(scope){
@@ -200,7 +201,9 @@
       if(el.closest('a,form,[data-plyr="language"],[data-plyr="speed"]'))continue;
       const choice=qualityRow(el,true);
       if(!choice||!available(el)||!rowCandidate(el)||rows.some(r=>r.el.contains(el)))continue;
-      if(!el.matches(controlRow)&&/^quality/i.test(settingsLabel(el.parentElement)))continue;
+      // Ignore the current height inside the back button. A list whose
+      // first child is the Quality heading can also start with that word.
+      if(!el.matches(controlRow)&&el.parentElement&&qualitySummary.test(settingsLabel(el.parentElement)))continue;
       rows.push({el,choice});
     }
     // An isolated "1080p" in the home row is the current setting. Only
@@ -1927,7 +1930,7 @@
       if(location.pathname==='/'&&!diagnosticBox)info+='\n'+startupTimes();
       if(s.options.length)rows.push(['Choose player',picker]);
       rows.push(['Return to page',()=>{}],['Check again',status],['Reload page',()=>location.reload()],['Back to menu',openMenu]);
-      panel('Playback check  /  v0.1.15',rows,info,'status');
+      panel('Playback check  /  v0.1.16',rows,info,'status');
       if(diagnosticBox)ping(diagnosticBox);
     }
     function openMenu(){
@@ -1947,7 +1950,7 @@
       rows.push(['Recently opened',recent],['Trending',()=>go('/trending')],['Miruro home',()=>go('/')],['Previous page',()=>history.back()],['Playback check',status],['Use site controls',()=>{
         enabled=false;window.open=original;point(null);say('Site controls active. Press Back to restore Remote.',4000);
       }]);
-      panel('miruro.cx   /   v0.1.15',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
+      panel('miruro.cx   /   v0.1.16',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
     }
     showRemote=()=>{
       if(!host.isConnected) document.documentElement.append(host);
@@ -2064,7 +2067,7 @@
     if(pending)requestMenu();
     else {
       reveal();
-      say('Miruro Remote 0.1.15     •     Esc or Back for menu',4200);
+      say('Miruro Remote 0.1.16     •     Esc or Back for menu',4200);
     }
   }
   // At interactive the DOM exists, even if the site's deferred scripts
