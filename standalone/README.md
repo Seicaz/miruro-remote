@@ -12,9 +12,17 @@ An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or 
 
 Keep the working TizenBrew module available until you verify the new app on your own firmware. This is a developer build. There is no Samsung Store release, TV certification or guaranteed performance gain.
 
-## Subtitles in Remote 0.1.11
+## Video quality in Remote 0.1.12
 
-With automatic updates on, fully exit and reopen Miruro TV 1.0.2 through 1.0.4. Press **Back** on an episode and look for **Remote v0.1.11**. Widget 1.0.5 bundles the same controls if the update check fails.
+With automatic updates on, fully exit and reopen Miruro TV 1.0.2 through 1.0.5. Press **Back** on an episode and look for **Remote v0.1.12**. Widget 1.0.6 bundles the same controls if the update check fails.
+
+Start an episode and open **Back → Video quality**. Both preferences are saved separately in local storage for the current Miruro site.
+
+- **Highest available** is the default. The remote asks the current player for the highest resolution it offers. **Playing** shows the resolution the browser reports for the video. It can take a few seconds for a change to appear while buffered video plays. Select **Auto** to let the player adapt to your connection if it offers that option.
+- **Anime4K Upscale** defaults to **On if available**. The remote can briefly open the player's settings to look for its Anime4K switch and quality options. It only changes an identifiable switch with a readable state, leaving renderer selection to the player. The status at the bottom shows what the player reported. Upscaling does not change the source resolution. Turn this option off first if playback stutters.
+- **Check again** retries detection. A fixed source, a different player layout or an unsupported TV can leave either control unavailable. The remote does not change servers or install a separate upscaler.
+
+## Subtitles
 
 1. Start an episode with **Audio → Sub**. The remote respects an existing default caption track. A player can list several language names without supplying dialogue for each one.
 2. Choose **Back → Subtitles → TV text • English**. Give it a few seconds during dialogue. Your choice is remembered in this Miruro site's local storage. If the player has a language control you can use **Player • English** to let it handle captions instead. **Player CC button** toggles the player's caption control and can turn captions off if already enabled.
@@ -47,6 +55,8 @@ Versions 1.0.2 and later check that the remote is present after the site opens. 
 | Add to favorites | Save the current series from its episode page. Use the same menu to remove it. |
 | Continue watching | Open a saved episode and attempt to resume once its player has a matching duration. |
 | Full-screen video or player | Expand the player. OK toggles playback, Left and Right skip 10 seconds, Up shows time, Down leaves. |
+| Video quality | See current resolution, choose Highest available or Auto, and toggle Anime4K Upscale. |
+| Subtitles | Choose a language, TV text, player controls or Off. |
 | Playback check | Inspect player connectivity, dropped frames where available, and keep-awake status. |
 | Blue on initial startup | Toggle automatic remote updates. The setting is saved. If the check is already in progress it applies on the next launch. |
 
@@ -71,6 +81,6 @@ npm run build
 npm test
 ```
 
-The output is an unsigned **dist/MiruroTV-1.0.5.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated local video and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
+The output is an unsigned **dist/MiruroTV-1.0.6.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated 180p and 1080p videos, simulated quality and Anime4K controls and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
 
 The companion bundles adbhost, chrome-remote-interface and ws. Their licenses are included in NOTICE.txt. This project is unofficial and unaffiliated with Miruro, Samsung or TizenBrew.

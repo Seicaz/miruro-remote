@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 from catalog import test_catalog
 from captions import test_captions
+from quality import test_quality
 
 base = Path(__file__).resolve().parents[1]
 home = "https://www.miruro.cx/"
@@ -109,4 +110,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     print("Passed navigation, search, favorite, embedded video, fullscreen, pause, seek, persistence, resume and origin checks.")
     test_catalog(browser)
     test_captions(browser, video)
+    hd=Path(tmp, 'hd.webm')
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=color=teal:size=1920x1080:rate=2",
+                    "-t", "4", "-c:v", "libvpx", "-deadline", "realtime", "-b:v", "140k", str(hd)],check=True)
+    test_quality(browser, video, hd.read_bytes())
     browser.close()

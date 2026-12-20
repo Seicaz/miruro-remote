@@ -1,6 +1,6 @@
 {
   "name": "miruro-remote-tv",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "private": true,
   "description": "Unofficial remote controls for the Miruro website on Samsung TVs.",
   "appName": "Miruro Remote",
