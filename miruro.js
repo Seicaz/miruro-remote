@@ -1,4 +1,4 @@
-// Miruro Remote 0.1.13 • Unofficial, client-side controls.
+// Miruro Remote 0.1.14 • Unofficial, client-side controls.
 (() => {
   'use strict';
   const hosts = ['www.miruro.cx','miruro.cx'];
@@ -28,7 +28,10 @@
     }
     // Sandbox flags apply at navigation start. Restart the pending frame
     // load once, immediately on insertion, without reloading the watch page.
-    box.src=box.src;
+    // Newer engines can coalesce assignments of an unchanged URL.
+    const src=box.getAttribute('src');
+    box.removeAttribute('src');
+    box.setAttribute('src',src);
   }
   function watchPlayers(){
     const observed=new WeakSet();
@@ -266,7 +269,7 @@
         const row=findQuality();
         if(row&&live()){
           row.click();await settleMenu();
-          if(live())selectResolution(v,s,qualityOptions(v,true),true);
+          if(live())selectResolution(v,s,qualityOptions(v,true),'manual');
         }
       }
     }catch{/* The player can rebuild its settings during a source change. */}
@@ -292,7 +295,8 @@
     s.next=now+(now-s.started<15000?1500:12000);
     try{
       const options=qualityOptions(v);
-      if(options.length||!s.info?.top)selectResolution(v,s,options,inspect?action===mode:null);
+      const trigger=!inspect?'playback':action===mode?'manual':'inspect';
+      if(options.length||!s.info?.top)selectResolution(v,s,options,trigger);
       if(inspect){
         const scope=settingsScope(v);
         const controls=scope&&animeControls(scope);
@@ -306,7 +310,7 @@
       return s.info;
     }
   }
-  function selectResolution(v,s,options,explicit){
+  function selectResolution(v,s,options,trigger){
     const now=performance.now(),mode=s.mode;
     const highest=options.filter(c=>c.height>0).sort((a,b)=>b.height-a.height||
       (b.bitrate||0)-(a.bitrate||0))[0];
@@ -317,8 +321,7 @@
     if(s.top!==top){s.top=top;s.tries=0}
     const info=s.info={top,selected,auto:!!auto,manual:!!target?.manual,requested:s.tries>0,up:s.up};
     if(!target||target.selected||!top||!v.readyState)return info;
-    // null is background playback, false is a read-only menu inspection.
-    if(explicit===false||(!explicit&&(target.manual||v.paused||!v.played.length)))return info;
+    if(trigger==='inspect'||(trigger!=='manual'&&(target.manual||v.paused||!v.played.length)))return info;
     if(mode==='highest'&&v.videoHeight>top)return info;
     // A selection can itself trigger a reload. Never click continuously,
     // and only retry an unacknowledged choice if a lower setting is confirmed.
@@ -1795,7 +1798,7 @@
       if(location.pathname==='/'&&!diagnosticBox)info+='\n'+startupTimes();
       if(s.options.length)rows.push(['Choose player',picker]);
       rows.push(['Return to page',()=>{}],['Check again',status],['Reload page',()=>location.reload()],['Back to menu',openMenu]);
-      panel('Playback check  /  v0.1.13',rows,info,'status');
+      panel('Playback check  /  v0.1.14',rows,info,'status');
       if(diagnosticBox)ping(diagnosticBox);
     }
     function openMenu(){
@@ -1815,7 +1818,7 @@
       rows.push(['Recently opened',recent],['Trending',()=>go('/trending')],['Miruro home',()=>go('/')],['Previous page',()=>history.back()],['Playback check',status],['Use site controls',()=>{
         enabled=false;window.open=original;point(null);say('Site controls active. Press Back to restore Remote.',4000);
       }]);
-      panel('miruro.cx   /   v0.1.13',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
+      panel('miruro.cx   /   v0.1.14',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
     }
     showRemote=()=>{
       if(!host.isConnected) document.documentElement.append(host);
@@ -1932,7 +1935,7 @@
     if(pending)requestMenu();
     else {
       reveal();
-      say('Miruro Remote 0.1.13     •     Esc or Back for menu',4200);
+      say('Miruro Remote 0.1.14     •     Esc or Back for menu',4200);
     }
   }
   // At interactive the DOM exists, even if the site's deferred scripts

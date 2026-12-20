@@ -12,9 +12,9 @@ An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or 
 
 Keep the working TizenBrew module available until you verify the new app on your own firmware. This is a developer build. There is no Samsung Store release, TV certification or guaranteed performance gain.
 
-## Episode playback in Remote 0.1.13
+## Episode playback in Remote 0.1.14
 
-Fully exit and reopen Miruro TV with automatic updates on. On widgets 1.0.2 through 1.0.6, press **Back** on Miruro and look for **Remote v0.1.13**. Widget 1.0.7 bundles the same controls if the update check fails.
+Fully exit and reopen Miruro TV with automatic updates on. On widgets 1.0.2 through 1.0.6, press **Back** on Miruro and look for **Remote v0.1.14**. Widget 1.0.7 bundles the same controls if the update check fails.
 
 The remote opens episode links directly and leaves the player's settings menu alone during startup. It blocks pop-ups and external links and limits the embedded strm.cx player's ability to navigate the TV window. The browser may restart the frame load once to apply those limits. These controls cannot remove ads included in a video stream.
 
