@@ -12,15 +12,15 @@ An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or 
 
 Keep the working TizenBrew module available until you verify the new app on your own firmware. This is a developer build. There is no Samsung Store release, TV certification or guaranteed performance gain.
 
-## Subtitles in Remote 0.1.10
+## Subtitles in Remote 0.1.11
 
-With automatic updates on, fully exit and reopen Miruro TV 1.0.2 or 1.0.3. Press **Back** on an episode and look for **Remote v0.1.10**. Widget 1.0.4 bundles the same controls if the update check fails.
+With automatic updates on, fully exit and reopen Miruro TV 1.0.2 through 1.0.4. Press **Back** on an episode and look for **Remote v0.1.11**. Widget 1.0.5 bundles the same controls if the update check fails.
 
 1. Start an episode with **Audio → Sub**. The remote respects an existing default caption track. A player can list several language names without supplying dialogue for each one.
 2. Choose **Back → Subtitles → TV text • English**. Give it a few seconds during dialogue. Your choice is remembered in this Miruro site's local storage. If the player has a language control you can use **Player • English** to let it handle captions instead. **Player CC button** toggles the player's caption control and can turn captions off if already enabled.
 3. Reopen **Subtitles** to see the result at the bottom. **Browser track** or **File reader** shows the number of timed entries. **Player text** means the remote saw the player's own dialogue. **0 lines** means no timed entries have been read. If the player is still loading, choose the first option to retry. If a file remains unavailable, try a different server. Subtitles embedded in the picture are independent of these controls.
 
-TV text first uses the browser's caption tracks or the player's own caption display. If the selected track is empty, the remote can read its declared subtitle file with a regular browser request. It omits credentials, respects browser access restrictions and limits the response to 2 MiB. The backup reader handles plain dialogue from WebVTT, SRT and standard ASS Dialogue entries. It does not preserve karaoke effects, fonts or positioning. All dialogue stays in the player document. The remote stores only the language preference, track label and mode.
+TV text uses white lettering with a thin black outline and a transparent background. It first uses the browser's caption tracks or the player's own caption display. If the selected track is empty, the remote can read its declared subtitle file with a regular browser request. It omits credentials, respects browser access restrictions and limits the response to 2 MiB. The backup reader handles plain dialogue from WebVTT, SRT and standard ASS Dialogue entries. It does not preserve karaoke effects, fonts or positioning. All dialogue stays in the player document. The remote stores only the language preference, track label and mode.
 
 ## Updating from 1.0.0 or 1.0.1
 
@@ -71,6 +71,6 @@ npm run build
 npm test
 ```
 
-The output is an unsigned **dist/MiruroTV-1.0.4.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated local video and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
+The output is an unsigned **dist/MiruroTV-1.0.5.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with generated local video and WebVTT cues in direct and embedded players, simulated Tizen startup and a 480-title catalog using Samsung key codes. Actual installation, sleep behavior and playback on the live site require hardware testing.
 
 The companion bundles adbhost, chrome-remote-interface and ws. Their licenses are included in NOTICE.txt. This project is unofficial and unaffiliated with Miruro, Samsung or TizenBrew.

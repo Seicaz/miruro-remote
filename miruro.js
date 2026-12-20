@@ -1,4 +1,4 @@
-// Miruro Remote 0.1.10 • Unofficial, client-side controls.
+// Miruro Remote 0.1.11 • Unofficial, client-side controls.
 (() => {
   'use strict';
   const hosts = ['www.miruro.cx','miruro.cx'];
@@ -242,7 +242,12 @@
       overlayTrack=t;
       overlay=doc.createElement('div');
       overlay.setAttribute('data-miruro-tv-captions','');
-      overlay.style.cssText='all:initial;position:fixed;inset:auto;margin:0;background:transparent;z-index:2147483647;transform:translate(-50%,-100%);pointer-events:none;text-align:center;white-space:pre-line;overflow-wrap:anywhere;font:700 24px/1.22 Arial,sans-serif;color:white;text-shadow:0 2px 3px black,0 0 5px black;-webkit-text-stroke:.085em black;paint-order:stroke fill';
+      // Keep the white fill intact even on TV engines that paint strokes
+      // over the letters. Zero-blur offsets give just a thin outer edge.
+      overlay.style.cssText='all:initial;position:fixed;inset:auto;margin:0;background:transparent;z-index:2147483647;transform:translate(-50%,-100%);pointer-events:none;text-align:center;white-space:pre-line;overflow-wrap:anywhere;font:700 24px/1.22 Arial,sans-serif;'+
+        'color:#fff!important;-webkit-text-fill-color:#fff!important;-webkit-text-stroke:0!important;opacity:1!important;'+
+        'text-shadow:-.035em 0 0 #000,.035em 0 0 #000,0 -.035em 0 #000,0 .035em 0 #000,'+
+        '-.025em -.025em 0 #000,.025em -.025em 0 #000,-.025em .025em 0 #000,.025em .025em 0 #000!important';
       // The top-level remote is promoted alongside directly expanded videos.
       const parent=mount&&doc===document?mount:doc.documentElement;
       parent.append(overlay);
@@ -1439,7 +1444,7 @@
       if(location.pathname==='/'&&!diagnosticBox)info+='\n'+startupTimes();
       if(s.options.length)rows.push(['Choose player',picker]);
       rows.push(['Return to page',()=>{}],['Check again',status],['Reload page',()=>location.reload()],['Back to menu',openMenu]);
-      panel('Playback check  /  v0.1.10',rows,info,'status');
+      panel('Playback check  /  v0.1.11',rows,info,'status');
       if(diagnosticBox)ping(diagnosticBox);
     }
     function openMenu(){
@@ -1459,7 +1464,7 @@
       rows.push(['Recently opened',recent],['Trending',()=>go('/trending')],['Miruro home',()=>go('/')],['Previous page',()=>history.back()],['Playback check',status],['Use site controls',()=>{
         enabled=false;window.open=original;point(null);say('Site controls active. Press Back to restore Remote.',4000);
       }]);
-      panel('miruro.cx   /   v0.1.10',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
+      panel('miruro.cx   /   v0.1.11',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
     }
     showRemote=()=>{
       if(!host.isConnected) document.documentElement.append(host);
@@ -1576,7 +1581,7 @@
     if(pending)requestMenu();
     else {
       reveal();
-      say('Miruro Remote 0.1.10     •     Esc or Back for menu',4200);
+      say('Miruro Remote 0.1.11     •     Esc or Back for menu',4200);
     }
   }
   // At interactive the DOM exists, even if the site's deferred scripts

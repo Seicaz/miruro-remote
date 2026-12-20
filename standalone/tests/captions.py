@@ -15,6 +15,15 @@ fixture = """<body style="margin:0;background:#10203a"><div class="plyr" style="
 overlay = '[data-miruro-tv-captions]'
 
 
+def check_white_text(view):
+    style = view.locator(overlay).evaluate("""el => {
+      const s=getComputedStyle(el);
+      return [s.color,s.webkitTextFillColor,s.webkitTextStrokeWidth,s.opacity,s.backgroundColor,
+              s.textShadow!=='none' && s.textShadow.split(/, (?=rgb)/).every(edge=>edge.endsWith(' 0px'))];
+    }""")
+    assert style == ['rgb(255, 255, 255)', 'rgb(255, 255, 255)', '0px', '1', 'rgba(0, 0, 0, 0)', True], style
+
+
 def test_captions(browser, movie, adapter=None):
     source = adapter or Path(__file__).resolve().parents[1] / "dist/remote-test.js"
     for embedded in [True, False]:
@@ -77,6 +86,7 @@ def test_captions(browser, movie, adapter=None):
         page.keyboard.press('Enter')
         view.get_by_text('Good evening',exact=True).wait_for()
         assert view.locator(overlay).count()==1
+        check_white_text(view)
         assert view.evaluate("document.querySelector('video').textTracks[2].mode")== 'hidden'
         page.keyboard.press('Escape')
         page.keyboard.press('Enter')
@@ -84,6 +94,7 @@ def test_captions(browser, movie, adapter=None):
         view.get_by_text('Good evening',exact=True).wait_for()
         view.evaluate("document.querySelector('video').currentTime=24")
         view.get_by_text('Second line',exact=True).wait_for()
+        check_white_text(view)
         if os.getenv('TV_SCREENSHOTS') and embedded:
             page.wait_for_timeout(3200)
             page.screenshot(path=os.path.join(os.getenv('TV_SCREENSHOTS'),'cc-full.png'))
@@ -208,6 +219,7 @@ def test_captions(browser, movie, adapter=None):
         view.wait_for_function("document.querySelector('video').textTracks[0].mode==='hidden'")
         view.evaluate("document.querySelector('.plyr__captions').textContent='New sentence'")
         view.locator(overlay).filter(has_text="New sentence").wait_for()
+        check_white_text(view)
         menu()
         page.get_by_text('English • Player text • Line active',exact=False).wait_for()
         page.get_by_text('Player • English',exact=True).wait_for()
