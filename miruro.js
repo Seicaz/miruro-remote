@@ -1,4 +1,4 @@
-// Miruro Remote 0.1.9 • Unofficial, client-side controls. No network or account API.
+// Miruro Remote 0.1.10 • Unofficial, client-side controls.
 (() => {
   'use strict';
   const hosts = ['www.miruro.cx','miruro.cx'];
@@ -25,8 +25,8 @@
     try{q=v.getVideoPlaybackQuality?.()}catch{}
     return {dropped:q?.droppedVideoFrames,total:q?.totalVideoFrames,waits:waits.get(v)||0};
   }
-  // Only work with subtitle tracks the current HTML player exposes. Cue text
-  // stays in that document. The parent only needs labels and selection state.
+  // Keep captions in the player document. Only labels, status and counts
+  // cross the frame boundary. Never send the track URL or dialogue.
   const ccText=s=>typeof s==='string'?s.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,70):'';
   function ccPref(p){
     if(['auto','off','player'].includes(p))return p;
@@ -37,22 +37,143 @@
   const ccEnglish=x=>/^(en|eng)(-|_|$)/i.test(x.lang)||/\b(english|eng)\b/i.test(x.label);
   const ccFull=x=>!/(forced|signs?\b|songs?\b|lyrics|karaoke)/i.test(x.label);
   const ccName=x=>x.label||x.lang||'Subtitles';
+  // Plain-text fallback for a selected HTML subtitle file. Do not insert
+  // provider HTML, styles or scripts into the page.
+  function timedLines(source){
+    const cues=[];
+    const seconds=value=>{
+      if(!/^(?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?$/.test(value))return NaN;
+      return value.replace(',','.').split(':').reduce((n,part)=>n*60+Number(part),0);
+    };
+    function add(start,end,body){
+      const startTime=seconds(start),endTime=seconds(end);
+      if(!(endTime>startTime)||cues.length>=20000)return;
+      const text=body.slice(0,3000).replace(/<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,'')
+        .replace(/\{\\[^}]*\}/g,'').replace(/\\[Nn]/g,'\n').replace(/\\h/g,' ')
+        .replace(/&(?:amp|lt|gt|nbsp|quot|#39);/g,m=>({'&amp;':'&','&lt;':'<','&gt;':'>','&nbsp;':' ','&quot;':'"','&#39;':"'"}[m])).trim();
+      if(text)cues.push({startTime,endTime,text});
+    }
+    const lines=source.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n');
+    for(let i=0;i<lines.length&&cues.length<20000;i++){
+      const line=lines[i].trim();
+      if(line.startsWith('Dialogue:')){
+        // Standard ASS fields. The last field can contain commas.
+        const parts=line.split(',');
+        if(parts.length>=10)add(parts[1].trim(),parts[2].trim(),parts.slice(9).join(','));
+        continue;
+      }
+      const span=line.match(/^(\d[\d:.,]*)\s*-->\s*(\d[\d:.,]*)(?:\s|$)/);
+      if(!span)continue;
+      const first=++i;
+      while(i<lines.length&&lines[i].trim())i++;
+      add(span[1],span[2],lines.slice(first,i).join('\n'));
+    }
+    return cues.sort((a,b)=>a.startTime-b.startTime);
+  }
+  async function readSubtitleFile(element,signal){
+    const url=new URL(element.src);
+    if(!['https:','blob:','data:'].includes(url.protocol))throw Error('Unsupported file');
+    const limit=2*1024*1024;
+    const response=await fetch(url.href,{mode:'cors',credentials:'omit',signal});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    if(Number(response.headers.get('content-length'))>limit)throw Error('File too large');
+    const reader=response.body.getReader(),decoder=new TextDecoder();
+    let text='',size=0;
+    while(true){
+      const part=await reader.read();
+      if(part.done)break;
+      size+=part.value.length;
+      if(size>limit){await reader.cancel();throw Error('File too large')}
+      text+=decoder.decode(part.value,{stream:true});
+    }
+    return timedLines(text+decoder.decode());
+  }
   function captionController(mount){
     let video=null,pref='player',key='',overlay=null,overlayTrack=null,observer=null,lastCues=[];
+    let retryTimer,request=null,backup=[],fileStatus='',lastFile='',repairs=0,priming=false;
+    let playerText=null,playerObserver=null,oldOpacity=null,playerSeen=false;
     const tracks=()=>Array.from(video?.textTracks||[]).filter(t=>t.kind==='captions'||t.kind==='subtitles').slice(0,64);
     const identity=t=>({lang:ccText(t.language),label:ccText(t.label)});
+    const elementFor=t=>Array.from(video.querySelectorAll('track')).find(el=>el.track===t);
+    function cancelFile(){
+      clearTimeout(retryTimer);
+      if(request)request.abort();
+      request=null;backup=[];fileStatus='';lastFile='';priming=false;
+    }
+    function unbindPlayerText(){
+      playerObserver?.disconnect();playerObserver=null;
+      if(playerText&&oldOpacity){
+        const [value,priority]=oldOpacity;
+        if(value)playerText.style.setProperty('opacity',value,priority);
+        else playerText.style.removeProperty('opacity');
+      }
+      oldOpacity=null;playerText=null;
+    }
+    function bindPlayerText(){
+      if(playerText?.isConnected)return;
+      unbindPlayerText();
+      const scope=playerScope();
+      playerText=scope?.querySelector('.plyr__captions,.vjs-text-track-display,.jw-captions,.vds-captions,.shaka-text-container,.art-subtitle');
+      if(!playerText||playerText.contains(video)){playerText=null;return}
+      playerObserver=new MutationObserver(()=>drawText());
+      playerObserver.observe(playerText,{subtree:true,childList:true,characterData:true});
+    }
     function clearText(){
       if(!overlay)return;
+      cancelFile();unbindPlayerText();playerSeen=false;repairs=0;
       overlayTrack.removeEventListener('cuechange',drawText);
+      video.textTracks.removeEventListener('change',restoreMode);
       observer?.disconnect();observer=null;
       const win=video.ownerDocument.defaultView;
       win?.removeEventListener('resize',place);
       win?.removeEventListener('scroll',place,true);
-      for(const event of ['seeked','timeupdate','load'])video.removeEventListener(event,drawText,true);
+      for(const event of ['seeked','timeupdate','load','error'])video.removeEventListener(event,drawText,true);
       video.removeEventListener('ended',empty);
       overlay.remove();overlay=overlayTrack=null;lastCues=[];
     }
-    function empty(){if(overlay)overlay.textContent=''}
+    function empty(){if(overlay){overlay.textContent='';lastCues=[]}}
+    function resetSource(){
+      if(!overlay)return;
+      empty();cancelFile();unbindPlayerText();playerSeen=false;repairs=0;
+    }
+    function restoreMode(){
+      if(!overlayTrack||!tracks().includes(overlayTrack)||repairs>=3)return;
+      if(overlayTrack.mode==='disabled'){repairs++;overlayTrack.mode='hidden'}
+    }
+    async function recover(){
+      if(!overlayTrack||overlayTrack.cues?.length||playerSeen)return;
+      bindPlayerText();
+      const el=elementFor(overlayTrack);
+      if(!el?.getAttribute('src')){
+        // A script-managed track can wait for a showing selection before
+        // delivering any cues. Hand rendering back to TV text once they arrive.
+        if(!priming&&overlayTrack.mode==='hidden'&&!matchingOption(overlayTrack)){
+          priming=true;overlayTrack.mode='showing';
+        }
+        return;
+      }
+      if(el.src===lastFile||request)return;
+      lastFile=el.src;
+      fileStatus='Reading file';
+      const pending=request=new AbortController();
+      const timer=setTimeout(()=>pending.abort(),8000);
+      try{
+        const lines=await readSubtitleFile(el,pending.signal);
+        if(request!==pending||el.src!==lastFile||el.track!==overlayTrack)return;
+        backup=lines;fileStatus=lines.length?'File reader':'File has no readable lines';
+        drawText();
+      }catch(error){
+        if(request===pending)fileStatus=pending.signal.aborted?'File timed out':
+          /^(HTTP \d{3}|File too large|Unsupported file)$/.test(error.message)?error.message:'File unavailable';
+      }finally{
+        clearTimeout(timer);
+        if(request===pending)request=null;
+      }
+    }
+    function scheduleRecovery(){
+      clearTimeout(retryTimer);
+      retryTimer=setTimeout(recover,1400);
+    }
     function place(){
       if(!overlay)return;
       if(!video?.isConnected){clearText();return}
@@ -68,7 +189,7 @@
       if(active?.length)return Array.from(active).slice(-6);
       // Some players expose the cues before activating them. Use the sorted
       // start times to find the current lines without walking the whole file.
-      const cues=overlayTrack.cues,now=video.currentTime,found=[];
+      const cues=overlayTrack.cues?.length?overlayTrack.cues:backup,now=video.currentTime,found=[];
       let lo=0,hi=cues?.length||0;
       while(lo<hi){
         const mid=(lo+hi)>>>1;
@@ -81,6 +202,11 @@
     function drawText(event){
       if(!overlay)return;
       if(video.ended)return empty();
+      if(event?.type==='error'&&event.target?.track===overlayTrack)recover();
+      if(priming&&(overlayTrack.cues?.length||playerText?.textContent?.trim())){
+        priming=false;
+        if(overlayTrack.mode==='showing')overlayTrack.mode='hidden';
+      }
       const current=currentCues();
       if(event?.type==='timeupdate'&&current.length===lastCues.length&&current.every((c,i)=>c===lastCues[i])&&
          (overlay.textContent||!current.length))return;
@@ -91,27 +217,47 @@
         try{if(typeof cue.getCueAsHTML==='function')text=cue.getCueAsHTML().textContent||text}catch{}
         if(typeof text==='string'&&text.trim())lines.push(text.trim().slice(0,600));
       }
-      overlay.textContent=lines.join('\n');
-      if(lines.length)place();
+      // Some players have an empty TextTrack for each language and render
+      // the actual dialogue in their own caption container.
+      const own=playerText?.textContent?.trim().slice(0,1200);
+      if(own&&!overlayTrack.cues?.length&&!backup.length){
+        playerSeen=true;
+        if(!lines.length)lines.push(own);
+      }
+      const text=lines.join('\n');
+      if(text!==overlay.textContent){
+        overlay.textContent=text;
+        if(text)place();
+      }
+      // Avoid showing two copies if the provider also paints captions.
+      if(text&&own&&playerText&&!oldOpacity){
+        oldOpacity=[playerText.style.getPropertyValue('opacity'),playerText.style.getPropertyPriority('opacity')];
+        playerText.style.setProperty('opacity','0','important');
+      }
     }
     function showText(t){
-      if(overlayTrack===t&&overlay?.isConnected){drawText();return}
+      if(overlayTrack===t&&overlay?.isConnected){bindPlayerText();drawText();scheduleRecovery();return}
       clearText();
       const doc=video.ownerDocument, win=doc.defaultView;
       overlayTrack=t;
       overlay=doc.createElement('div');
       overlay.setAttribute('data-miruro-tv-captions','');
-      overlay.style.cssText='all:initial;position:fixed;z-index:2147483647;transform:translate(-50%,-100%);pointer-events:none;text-align:center;white-space:pre-line;overflow-wrap:anywhere;font:700 24px/1.22 Arial,sans-serif;color:white;text-shadow:0 2px 3px black,0 0 5px black;-webkit-text-stroke:.085em black;paint-order:stroke fill';
+      overlay.style.cssText='all:initial;position:fixed;inset:auto;margin:0;background:transparent;z-index:2147483647;transform:translate(-50%,-100%);pointer-events:none;text-align:center;white-space:pre-line;overflow-wrap:anywhere;font:700 24px/1.22 Arial,sans-serif;color:white;text-shadow:0 2px 3px black,0 0 5px black;-webkit-text-stroke:.085em black;paint-order:stroke fill';
       // The top-level remote is promoted alongside directly expanded videos.
       const parent=mount&&doc===document?mount:doc.documentElement;
       parent.append(overlay);
+      if(parent===doc.documentElement&&overlay.showPopover){
+        try{overlay.setAttribute('popover','manual');overlay.showPopover()}
+        catch{overlay.removeAttribute('popover')}
+      }
       t.addEventListener('cuechange',drawText);
-      for(const event of ['seeked','timeupdate','load'])video.addEventListener(event,drawText,true);
+      video.textTracks.addEventListener('change',restoreMode);
+      for(const event of ['seeked','timeupdate','load','error'])video.addEventListener(event,drawText,true);
       video.addEventListener('ended',empty);
       win.addEventListener('resize',place);
       win.addEventListener('scroll',place,true);
       if(win.ResizeObserver){observer=new win.ResizeObserver(place);observer.observe(video)}
-      place();drawText();
+      bindPlayerText();place();drawText();scheduleRecovery();
     }
     function playerScope(){
       if(!video)return null;
@@ -124,7 +270,12 @@
       // just their caption choices, including when that panel is collapsed.
       const selector='button[data-plyr="language"],.vjs-subs-caps-button [role="menuitemradio"],.jw-settings-submenu-captions .jw-settings-content-item';
       return Array.from(playerScope()?.querySelectorAll(selector)||[]).filter(usable).slice(0,64)
-        .map(el=>({el,name:ccText(el.getAttribute('aria-label')||el.textContent)})).filter(o=>o.name);
+        .map(el=>({el,name:ccText(el.getAttribute('aria-label')||
+          el.querySelector('span')?.firstChild?.nodeValue||el.textContent)})).filter(o=>o.name);
+    }
+    function matchingOption(t){
+      const label=ccName(identity(t)).toLowerCase();
+      return ccOptions().find(o=>o.name.toLowerCase()===label);
     }
     function ccButton(){
       const scope=playerScope();
@@ -136,13 +287,13 @@
         usable(el)&&!el.closest('[hidden]')&&[el.title,el.getAttribute('aria-label'),el.textContent].some(s=>
           /^(?:(?:toggle|enable|disable|show|hide) )?(?:cc|closed captions?|captions?|subtitles?)(?:\s*\(c\))?$/i.test(s?.trim()||'')));
     }
-    function apply(){
+    function apply(explicit=false){
       if(!video||pref==='player')return;
       const list=tracks();
       if(!list.length){clearText();return}
       let wanted;
       if(pref==='auto'){
-        if(video.readyState<1||list.some(t=>t.mode!=='disabled'))return;
+        if(video.readyState<1||list.some(t=>t.mode!=='disabled'||elementFor(t)?.default))return;
         wanted=list.find(t=>ccEnglish(identity(t))&&ccFull(identity(t)));
       }else if(pref!=='off'){
         wanted=list.find(t=>ccText(t.language)===pref.lang&&ccText(t.label)===pref.label)||
@@ -151,33 +302,54 @@
       }
       if(pref!=='off'&&!wanted){clearText();return}
       if(pref.mode!=='tv'||overlayTrack!==wanted)clearText();
+      if(wanted&&pref.mode==='tv'&&(!overlayTrack||explicit)){
+        // Selecting the corresponding language can start a player-managed
+        // download. A generic CC toggle could turn the default off.
+        const option=matchingOption(wanted);
+        if(option&&option.el.getAttribute('aria-checked')!=='true'&&!wanted.cues?.length&&
+           (explicit||wanted.mode==='disabled'))
+          option.el.click();
+        if(!tracks().includes(wanted))return;
+      }
       for(const t of list){
         const mode=t===wanted?(pref.mode==='tv'?'hidden':'showing'):'disabled';
         if(t.mode!==mode)t.mode=mode;
       }
-      if(pref.mode==='tv')showText(wanted);
+      if(pref.mode==='tv'){
+        if(explicit&&overlayTrack===wanted&&!wanted.cues?.length&&!backup.length)cancelFile();
+        showText(wanted);
+      }
     }
     function refresh(){try{apply()}catch{clearText()}}
     function sync(v,p,force=false){
       const next=ccPref(p),id=JSON.stringify(next);
-      if(v===video&&id===key&&!force)return;
+      if(v===video&&id===key&&!force){
+        if(overlayTrack){
+          if(!overlay.isConnected){clearText();refresh();return}
+          if(lastFile&&lastFile!==elementFor(overlayTrack)?.src){resetSource();scheduleRecovery()}
+          if(!playerText?.isConnected){bindPlayerText();if(playerText)drawText()}
+          // Paused players can add cues without firing timeupdate or cuechange.
+          if((video.paused||priming)&&overlayTrack.cues?.length&&!overlay.textContent)drawText();
+        }
+        return;
+      }
       if(v!==video){
         clearText();
         for(const event of ['addtrack','removetrack'])video?.textTracks?.removeEventListener(event,refresh);
         video?.removeEventListener('loadedmetadata',refresh);
-        video?.removeEventListener('emptied',empty);
+        video?.removeEventListener('emptied',resetSource);
         video=v;
         for(const event of ['addtrack','removetrack'])video?.textTracks?.addEventListener(event,refresh);
         video?.addEventListener('loadedmetadata',refresh);
-        video?.addEventListener('emptied',empty);
+        video?.addEventListener('emptied',resetSource);
       }
       key=id;pref=next;
       if(pref==='player')clearText();
-      refresh();
+      if(force)apply(true);else refresh();
     }
     function inspect(v,request){
       try{
-        sync(v,request.preference);
+        sync(v,request.preference,request.apply===true);
         if(!v)return {error:'Start the video, then check again.',tracks:[]};
         if(request.option){
           const choice=ccOptions().find(o=>o.name===request.option);
@@ -188,12 +360,19 @@
           if(!button)return {error:'The player CC button is unavailable.',tracks:[]};
           button.click();
         }
-        if(request.apply===true)sync(v,request.preference,true);
         const list=tracks();
         const elements=Array.from(v.querySelectorAll('track'));
-        return {tracks:list.map((t,i)=>({...identity(t),index:i,selected:t.mode==='showing'||t===overlayTrack,
-          failed:elements.some(el=>el.track===t&&el.readyState===3)})),
-          options:list.length?[]:ccOptions().map(o=>o.name),cc:!!ccButton(),tv:!!overlayTrack};
+        return {tracks:list.map((t,i)=>{
+          const el=elements.find(el=>el.track===t),tv=t===overlayTrack;
+          const count=t.cues?.length||(tv?backup.length:0);
+          const status=tv&&t.mode==='disabled'&&!count?'Player disabled track':
+            t.cues?.length?'Browser track':tv&&playerSeen?'Player text':
+            tv&&fileStatus?fileStatus:el?.readyState===3?'File load failed':
+            el?.readyState===1?'Loading file':!el?.getAttribute('src')?'Player track':'Subtitle file';
+          return {...identity(t),index:i,selected:tv||(!overlayTrack&&t.mode==='showing'),
+            count,status,active:tv?!!overlay.textContent:!!t.activeCues?.length,
+            failed:el?.readyState===3&&!count&&!(tv&&playerSeen)};
+        }),options:ccOptions().map(o=>o.name),cc:!!ccButton(),tv:!!overlayTrack};
       }catch{return {error:'This player could not change subtitles.',tracks:[]}}
     }
     return {sync,inspect};
@@ -600,16 +779,18 @@
       const rows=[], tracks=[];
       if(Array.isArray(data.tracks))for(const item of data.tracks.slice(0,64)){
         if(!item||typeof item!=='object')continue;
-        tracks.push({label:ccText(item.label),lang:ccText(item.lang),selected:item.selected===true,failed:item.failed===true});
+        tracks.push({label:ccText(item.label),lang:ccText(item.lang),selected:item.selected===true,failed:item.failed===true,
+          count:Number.isSafeInteger(item.count)?item.count:0,status:ccText(item.status),active:item.active===true});
       }
-      const english=tracks.find(t=>!t.failed&&ccEnglish(t)&&ccFull(t));
+      const english=tracks.find(t=>ccEnglish(t)&&ccFull(t));
       const selected=tracks.find(t=>t.selected);
-      const best=(selected&&!selected.failed&&selected)||english||tracks.find(t=>!t.failed);
+      const best=selected||english||tracks.find(t=>!t.failed)||tracks[0];
       const chooseCC=(t,mode)=>subtitles({preference:{mode,lang:t.lang,label:t.label},apply:true});
-      if(best)rows.push(['TV text • '+ccName(best)+(data.tv?'  ✓':''),()=>chooseCC(best,'tv')]);
-      if(!tracks.length&&Array.isArray(data.options))for(const name of data.options.slice(0,64)){
+      if(best)rows.push(['TV text • '+ccName(best)+(data.tv?(best.count||best.status==='Player text'?'  ✓':'  • Retry'):''),()=>chooseCC(best,'tv')]);
+      if(Array.isArray(data.options))for(const name of data.options.slice(0,64)){
         const option=ccText(name);
-        if(option)rows.push(['Player • '+option,()=>subtitles({preference:'player',option})]);
+        if(option&&(!tracks.length||ccEnglish({label:option})||option===ccName(best)))
+          rows.push(['Player • '+option,()=>subtitles({preference:'player',option})]);
       }
       const hasChoices=!tracks.length&&rows.length>0;
       if(data.cc)rows.push(['Player CC button',()=>subtitles({preference:'player',button:true})]);
@@ -619,8 +800,12 @@
       }
       if(tracks.length)rows.push(['Subtitles off'+(preference==='off'?'  ✓':''),()=>subtitles({preference:'off',apply:true})]);
       rows.push(['Check again',()=>subtitles()],['Back to menu',openMenu]);
-      const info=ccText(data.error)||(tracks.length&&tracks.every(t=>t.failed)?'Subtitle files could not load. Try another server.':
-        tracks.length?'Choose a language, or use TV text to draw the selected track over the video.':
+      const summary=best&&(best.status==='Player text'?
+        'Player text • '+(best.active?'Line active':'Between lines'):
+        best.count+(best.count===1?' line':' lines')+' • '+best.status+(best.active?' • Line active':''));
+      const info=ccText(data.error)||(best?ccName(best)+' • '+summary+'\n'+
+        (data.tv&&!best.count&&best.status!=='Player text'?'Try Player • English if listed, or retry TV text.':
+        'TV text draws captions over the video.'):
         hasChoices?'Choose a subtitle option from the player’s own menu.':
         data.cc?'No standard tracks found. Try the player’s own CC button.':
         'No subtitle tracks reported. Check Audio → Sub on Miruro, or try another server.');
@@ -635,13 +820,14 @@
       const r=pending.request;
       if(data.error||(!r.apply&&!r.button&&!r.option))return ccMenu(data);
       const active=Array.isArray(data.tracks)&&data.tracks.find(t=>t?.selected===true);
-      if(r.apply&&r.preference!=='off'&&(!active||active.failed))
+      if(r.apply&&r.preference!=='off'&&(!active||(active.failed&&!data.tv)))
         return ccMenu({...data,error:'The track is unavailable. Try a different track or server.'});
       preference=ccPref(r.preference);
       try{localStorage.setItem(ccKey,JSON.stringify(preference))}catch{}
       closeMenu();
       say(r.option?'Player • '+r.option:r.button?'Player CC button pressed':preference==='off'?'Subtitles off':
-        (data.tv?'TV text':'Subtitles')+' • '+ccName({label:ccText(active.label),lang:ccText(active.lang)}),1900);
+        (data.tv?'TV text':'Subtitles')+' • '+ccName({label:ccText(active.label),lang:ccText(active.lang)})+
+          (data.tv&&!active.count&&!active.active?' • Checking for lines…':''),1900);
     }
     function subtitles(action={}){
       const s=scan();
@@ -1253,7 +1439,7 @@
       if(location.pathname==='/'&&!diagnosticBox)info+='\n'+startupTimes();
       if(s.options.length)rows.push(['Choose player',picker]);
       rows.push(['Return to page',()=>{}],['Check again',status],['Reload page',()=>location.reload()],['Back to menu',openMenu]);
-      panel('Playback check  /  v0.1.9',rows,info,'status');
+      panel('Playback check  /  v0.1.10',rows,info,'status');
       if(diagnosticBox)ping(diagnosticBox);
     }
     function openMenu(){
@@ -1273,7 +1459,7 @@
       rows.push(['Recently opened',recent],['Trending',()=>go('/trending')],['Miruro home',()=>go('/')],['Previous page',()=>history.back()],['Playback check',status],['Use site controls',()=>{
         enabled=false;window.open=original;point(null);say('Site controls active. Press Back to restore Remote.',4000);
       }]);
-      panel('miruro.cx   /   v0.1.9',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
+      panel('miruro.cx   /   v0.1.10',rows,'↑ ↓  Browse     OK  Select     Esc or Back  Close','menu');
     }
     showRemote=()=>{
       if(!host.isConnected) document.documentElement.append(host);
@@ -1390,7 +1576,7 @@
     if(pending)requestMenu();
     else {
       reveal();
-      say('Miruro Remote 0.1.9     •     Esc or Back for menu',4200);
+      say('Miruro Remote 0.1.10     •     Esc or Back for menu',4200);
     }
   }
   // At interactive the DOM exists, even if the site's deferred scripts

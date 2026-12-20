@@ -23,9 +23,18 @@ def test_captions(browser, movie, adapter=None):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_default_timeout(6000)
         page.add_init_script(path=source)
+        player = fixture
+        file_reads = []
 
         def serve(route):
             url = urlsplit(route.request.url)
+            if url.hostname == 'captions.test':
+                if route.request.resource_type == 'fetch':
+                    file_reads.append(url.path)
+                headers = {'Access-Control-Allow-Origin':'https://other.test'} if url.path == '/blocked.vtt' else {'Access-Control-Allow-Origin':'*'}
+                return route.fulfill(content_type='text/plain',headers=headers,
+                                     body='1\n00:00:00,000 --> 00:00:20,000\n<i>File text</i> &amp; music\n\n'
+                                          '2\n00:00:22,000 --> 00:00:41,000\nNext file line\n\n')
             if url.path == '/sample.webm':
                 offset = int(route.request.headers.get("range", "bytes=0-").split("=")[1].split("-")[0])
                 return route.fulfill(status=206, body=movie[offset:], content_type="video/webm",
@@ -35,7 +44,7 @@ def test_captions(browser, movie, adapter=None):
                 vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:20.000\n<b>"+sentence+"</b>\n\n00:00:22.000 --> 00:00:44.000\nSecond line\n\n"
                 return route.fulfill(body=vtt,content_type="text/vtt")
             if url.path == '/embed' or not embedded:
-                body = fixture
+                body = player
             else:
                 body = '<body><iframe allow="autoplay; fullscreen" width="840" height="472" src="'+frame_src+'"></iframe></body>'
             route.fulfill(body=body,content_type="text/html")
@@ -148,7 +157,82 @@ def test_captions(browser, movie, adapter=None):
         if not embedded:
             page.evaluate("history.pushState({}, '', '/info/sample')")
             view.locator(overlay).wait_for(state="detached")
+        # The TV can see English while the browser has no readable cues. Use
+        # a selected external SRT, never the other language's track.
+        def with_tracks(contents):
+            return fixture[:fixture.index('<track')] + contents + fixture[fixture.index('</video>'):]
+
+        page.evaluate("localStorage.removeItem('miruroRemote.captions.v1')")
+        player = with_tracks('''<track default src="https://captions.test/english.srt" kind="subtitles" srclang="en" label="English">
+                                <track src="https://captions.test/other.srt" kind="subtitles" srclang="es" label="Spanish">''')
+        view = load()
+        menu()
+        page.get_by_text('TV text • English',exact=True).wait_for()
+        page.keyboard.press('Enter')
+        view.locator(overlay).filter(has_text="File text & music").wait_for()
+        assert file_reads == ['/english.srt'], file_reads
+        view.evaluate("document.querySelector('video').currentTime=24")
+        view.locator(overlay).filter(has_text="Next file line").wait_for()
+        menu()
+        page.get_by_text('English • 2 lines • File reader',exact=False).wait_for()
+        page.get_by_text('Subtitles off',exact=True).click()
+        view.locator(overlay).wait_for(state="detached")
+        # Test a blocked file and make sure the saved choice is never
+        # reported as a successful load.
+        player = with_tracks('<track src="https://captions.test/blocked.vtt" kind="subtitles" srclang="en" label="English">')
+        page.evaluate("""localStorage.setItem('miruroRemote.captions.v1',
+                        JSON.stringify({mode:'tv',lang:'en',label:'English'}))""")
+        def blocked(req):
+            return req.url.endswith('blocked.vtt') and req.resource_type=='fetch'
+
+        with page.expect_event('requestfailed',predicate=blocked):
+            view = load()
+        view.locator(overlay).wait_for(state="attached")
+        menu()
+        page.get_by_text('English • 0 lines • File unavailable',exact=False).wait_for()
+        page.get_by_text('TV text • English • Retry',exact=True).wait_for()
+        # Some players present only one actual CC choice despite exposing
+        # numerous empty tracks. Reuse the existing English without toggling.
+        player = with_tracks('').replace('</div>', '''<div class="plyr__captions">Player dialogue</div>
+          <button data-plyr="captions" onclick="throw Error('Unwanted toggle')">CC</button>
+          <div hidden><button data-plyr="language" aria-checked="true"
+            onclick="throw Error('Already active')"><span>English<span>EN</span></span></button></div>
+          <script>
+            const v=document.querySelector('video');
+            for(const lang of ['English','Arabic','Russian','Spanish','Thai','Chinese','French'])
+              v.addTextTrack('subtitles',lang,lang==='English'?'en':'und').mode='disabled';
+          </script></div>''')
+        view = load()
+        view.locator(overlay).filter(has_text="Player dialogue").wait_for()
+        view.evaluate("document.querySelector('video').textTracks[0].mode='disabled'")
+        view.wait_for_function("document.querySelector('video').textTracks[0].mode==='hidden'")
+        view.evaluate("document.querySelector('.plyr__captions').textContent='New sentence'")
+        view.locator(overlay).filter(has_text="New sentence").wait_for()
+        menu()
+        page.get_by_text('English • Player text • Line active',exact=False).wait_for()
+        page.get_by_text('Player • English',exact=True).wait_for()
+        if os.getenv('TV_SCREENSHOTS') and embedded:
+            page.screenshot(path=os.path.join(os.getenv('TV_SCREENSHOTS'),'cc-player.png'))
+        page.get_by_text('Subtitles off',exact=True).click()
+        view.locator(overlay).wait_for(state="detached")
+        assert view.evaluate("document.querySelector('.plyr__captions').style.opacity")==''
+        # A player may register the language well before it starts delivering
+        # text. This one only provides cues for a showing selection.
+        player = with_tracks('').replace('</div>', '''<script>
+          const v=document.querySelector('video'),t=v.addTextTrack('subtitles','English','en');
+          t.mode='disabled';
+          v.textTracks.addEventListener('change',()=>{
+            if(t.mode==='showing'&&!t.cues.length)t.addCue(new VTTCue(0,45,'Player loaded file'));
+          });
+        </script></div>''')
+        view = load()
+        menu()
+        page.get_by_text('TV text • English',exact=True).wait_for()
+        page.keyboard.press('Enter')
+        view.locator(overlay).filter(has_text='Player loaded file').wait_for()
+        view.wait_for_function("document.querySelector('video').textTracks[0].mode==='hidden'")
+        assert file_reads==['/english.srt','/blocked.vtt'],file_reads
         assert not errors,errors
         page.close()
-        print('Passed WebVTT, TV text, seek, fullscreen, saved language, Off, CC toggle and late tracks for',
+        print('Passed WebVTT, TV text, seek, fullscreen, saved language, Off, CC, late tracks, SRT, CORS and player text for',
               'embedded' if embedded else 'direct')
