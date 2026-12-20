@@ -1,0 +1,8 @@
+node_modules/
+dist/
+__pycache__/
+*.wgt
+*.p12
+*.pfx
+*.pem
+.DS_Store

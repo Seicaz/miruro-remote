@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
+        id="https://github.com/Seicaz/miruro-remote/tv" version="1.0.0" viewmodes="maximized">
+  <tizen:application id="MiroTvJ7Q1.MiruroTV" package="MiroTvJ7Q1" required_version="7.0"/>
+  <name>Miruro TV</name>
+  <description>Unofficial TV remote and library for Miruro.</description>
+  <content src="index.html"/>
+  <icon src="icon.png"/>
+  <feature name="http://tizen.org/feature/screen.size.all"/>
+  <feature name="http://tizen.org/feature/web.service"/>
+  <!-- The hosted site uses third-party image and video CDNs. Restrict navigation separately. -->
+  <access origin="*"/>
+  <tizen:allow-navigation href="https://miruro.cx https://www.miruro.cx https://strm.cx"/>
+  <tizen:metadata key="http://samsung.com/tv/metadata/floating.navigation" value="false"/>
+  <tizen:metadata key="http://samsung.com/tv/metadata/use.uwe" value="true"/>
+  <tizen:metadata key="http://samsung.com/tv/metadata/no_use_process_pool" value="true"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+  <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+  <tizen:profile name="tv-samsung"/>
+  <tizen:service id="MiroTvJ7Q1.Companion">
+    <tizen:content src="service/index.js"/>
+    <tizen:name>Miruro TV Companion</tizen:name>
+    <tizen:description>Connects the remote to the Miruro TV window on this TV.</tizen:description>
+  </tizen:service>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="enable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

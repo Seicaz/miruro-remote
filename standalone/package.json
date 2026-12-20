@@ -1,0 +1,16 @@
+{
+  "name": "miruro-tv-build",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node tools/build.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "adbhost": "0.0.2",
+    "chrome-remote-interface": "0.34.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

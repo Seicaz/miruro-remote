@@ -1,0 +1,50 @@
+# Miruro TV
+
+An experimental standalone Samsung TV app for Miruro.cx, targeting Tizen 7.0 or newer. It installs under its own **Miruro TV** icon. The TizenBrew module in the parent folder is unchanged. You can keep both installed.
+
+## Install on a Samsung TV
+
+1. Open [Build Miruro TV](https://github.com/Seicaz/miruro-remote/actions/workflows/build-tv.yml) while signed in to GitHub. Select a successful run on main and download the **MiruroTV** .wgt from Artifacts.
+2. Set Developer Mode's **Host PC IP** to your computer's LAN address and restart the TV. Both devices need to be on the same network.
+3. In [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung/wiki), select your TV, choose the local .wgt, and install. It signs the widget for the TV. Keep the signing certificate on your computer for future installs.
+4. Keep Developer Mode **on**, set **Host PC IP** back to **127.0.0.1** and restart the TV again. An automatic first launch from the installer can show a setup reminder until this is done.
+5. Open **Miruro TV** directly from Apps. Expect one brief close and reopen while the companion connects to the app's window. Choose **Browse Miruro** or **Search**. The site loads over the Internet.
+
+Keep the working TizenBrew module available until you verify the new app on your own firmware. This is a developer build. There is no Samsung Store release, TV certification or guaranteed performance gain.
+
+## Remote
+
+| Button or menu | Action |
+| --- | --- |
+| Arrows and OK | Move and select. On the TV home screen, Back reveals the site. |
+| Back on the website | Open the remote menu. Choose **Miruro TV home** to see your library. |
+| Add to favorites | Save the current series from its episode page. Use the same menu to remove it. |
+| Continue watching | Open a saved episode and attempt to resume once its player has a matching duration. |
+| Full-screen video or player | Expand the player. OK toggles playback, Left and Right skip 10 seconds, Up shows time, Down leaves. |
+| Playback check | Inspect player connectivity, dropped frames where available, and keep-awake status. |
+| Blue on initial startup | Toggle automatic remote updates. The setting is saved. If the check is already in progress it applies on the next launch. |
+
+The TV library holds up to 40 favorites and the most recent episode per series for up to 12 series. It stores titles, watch paths and playback times in the current Miruro website's local storage. The website can access that storage. Another TV, another site origin or a different installation can have a separate library. Clearing site data erases it. Existing history is not imported. Playback progress is sampled at roughly 10-second intervals and on pause. A video that is nearly finished drops off the list. Controls and wake lock depend on the website's player, TV firmware and browser support. The app uses the site's existing HTML media player.
+
+## How it works and updates
+
+- The widget packages a launcher and a small companion service inspired by the [TizenBrew developer-mode launch design](https://github.com/reisxd/TizenBrew). They communicate via trusted Tizen message ports with fixed app IDs. The service requests a local developer launch only for this package, checks the window identity and attaches the remote. It has no listening server or arbitrary launch interface. Use Developer Mode on a trusted network.
+- The site can load resources from external media and image hosts. The adapter is restricted to HTTPS on miruro.cx, www.miruro.cx and the strm.cx player. No login credentials, signing keys or video sources are included.
+- By default, startup checks this repository's main branch for a newer compatible **miruro.js** over HTTPS. This trusts changes to main. Remote code runs in the website frame, never in the companion service. A timeout, incompatible hooks or an unavailable update leaves the packaged remote in place. The check does not update the whole widget.
+- For changes to the TV launcher, companion, home screen or package, download and install a fresh signed build. The GitHub workflow builds a new unsigned artifact on changes to the TV project or the shared remote. Signing happens locally. Use the same author certificate for updates.
+
+If the setup prompt persists, check the loopback Host PC IP and restart the TV. If the TV service cannot start, check that the installer kept both app IDs and signed all files. If a site or remote change breaks controls, toggle remote updates off on the startup screen, relaunch and check **Playback check**. The app does not automate site verification, logins, or provider restrictions.
+
+## Build and test
+
+From this folder with Node 24 and Python 3 installed, run the commands below.
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm test
+```
+
+The output is an unsigned **dist/MiruroTV-1.0.0.wgt**. The build validates the widget files and makes a separate browser test script outside the archive. To run the offline playback test, install Playwright for Python, Chromium and ffmpeg, then run `python3 tests/playback.py`. Set `CHROME` to a browser executable path when using an existing installation. CI tests with a generated local video and simulated Tizen startup. Actual installation, sleep behavior and playback on the live site require hardware testing.
+
+The companion bundles adbhost, chrome-remote-interface and ws. Their licenses are included in NOTICE.txt. This project is unofficial and unaffiliated with Miruro, Samsung or TizenBrew.
